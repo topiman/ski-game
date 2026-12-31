@@ -1,6 +1,4 @@
 node_modules/
-public/app.js
-public/app.js.map
 .env
 .env.*
 .DS_Store

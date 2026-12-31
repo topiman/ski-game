@@ -1,0 +1,181 @@
+import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js';
+import { makePlayer, place, step, pilot, GEAR, wrap } from './physics.js';
+import { build, makeSpray, makeTrail, textTexture } from './scene.js';
+import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js';
+import { makeNet } from './net.js';
+import * as snd from './audio.js';
+const $ = id => document.getElementById(id), T = THREE, { sfx } = snd, UP = new T.Vector3(0, 1, 0);
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('xuefeng.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('xuefeng.' + k, JSON.stringify(v)); } catch { } } };
+const saved = store.get('look', {}), look = { skin: clamp(saved.skin | 0, 0, SKINS.length - 1), gear: saved.gear === 'board' ? 'board' : 'ski', deck: clamp(saved.deck | 0, 0, DECKS.length - 1) }, best = store.get('best', {}); let starTotal = store.get('stars', 0) | 0; snd.setMuted(!!store.get('muted', false));
+const G = build($('view')), { camera, scene, renderer } = G, spray = makeSpray(scene);
+
+/* 画面大小和流畅度：慢的设备自动降一点清晰度 */
+let dpr = Math.min(devicePixelRatio || 1, 2), slow = 0, W = 1, Hh = 1;
+function resize() { W = innerWidth; Hh = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(W, Hh, false); camera.aspect = W / Hh; } addEventListener('resize', resize); resize();
+
+/* 人 */
+const P = makePlayer(look.gear), gone = new Map(); let rider = makeRider(look), trail = makeTrail(scene); scene.add(rider.root);
+let mode = 'menu', view = 'menu', run = null, timer = null, race = null, cabin = -1, combo = 0, comboT = 0, offT = 0, freeze = false, editing = false, toastT = 0, camYaw = 0, camPitch = .28, orbit = 0, orbitP = 0, camInit = true, snapPose = true; // mode：menu / ski / wait / lift
+const friend = { rider: null, trail: null, tag: null, s: null };
+const redress = () => { scene.remove(rider.root); rider = makeRider(look); scene.add(rider.root); P.gear = look.gear; snapPose = true; store.set('look', look); if (net.S.role) net.put({ look: { ...look } }); };
+const toast = (t, ms = 1700) => { $('toast').textContent = t; $('toast').classList.add('on'); toastT = performance.now() + ms; };
+const show = (...ids) => { for (const id of ['menu', 'net', 'runs', 'pause', 'end']) $(id).hidden = !ids.includes(id); view = ids[0] || 'play'; $('hud').hidden = mode === 'menu' || editing && view === 'menu'; if (view !== 'play') releaseAll(); };
+const fmt = ms => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0'); };
+
+/* 联机 */
+const net = makeNet({
+  join(l) { setFriend(l); toast(`${SKINS[l.skin].name}来了！`); sfx.win(); netUI(); }, look(l) { setFriend(l); },
+  leave(why) { if (friend.rider) { scene.remove(friend.rider.root, friend.tag); friend.rider = null; friend.trail?.clear(); } if (why === 'left' && mode !== 'menu') toast('朋友离开了'); if (race && race.my !== null) finishRace(); netUI(); },
+  race(r) { beginRace(r); }, full() { toast('这个房间已经有两个人了', 3000); netUI('这个房间已经有两个人了，请让朋友重新开一个。'); }, closed() { toast('和朋友断开了', 3000); netUI('房间已经关闭。'); }
+});
+function setFriend(l) { if (friend.rider) scene.remove(friend.rider.root, friend.tag); friend.rider = makeRider(l); friend.trail ||= makeTrail(scene); friend.tag = new T.Sprite(new T.SpriteMaterial({ map: textTexture(SKINS[l.skin].name, { bg: '#17324dd9', w: 256, h: 80, size: 46, r: 24 }), depthTest: false, sizeAttenuation: false, transparent: true })); friend.tag.scale.set(.13, .04, 1); friend.tag.renderOrder = 9; friend.rider.root.visible = friend.tag.visible = false; friend.snap = true; scene.add(friend.rider.root, friend.tag); }
+let busy = false;
+function netUI(msg) {
+  const S = net.S, on = !!S.role; $('setup').hidden = on; $('invite').hidden = S.role !== 'host' || !!S.other; $('nstart').hidden = !on; $('nleave').textContent = on ? (S.role === 'host' ? '关闭房间' : '退出房间') : '返回'; for (const b of ['nopen', 'njoin']) $(b).disabled = busy || !net.ok; $('nleave').disabled = busy && !on;
+  $('netmsg').textContent = msg || (!net.ok ? '联机功能没有加载成功，请刷新网页再试。' : S.other ? `和${SKINS[S.other.look.skin].name}连上了。${net.relay ? '两台设备没能直连，正在走中转线路，可能慢一点。' : ''}在“选一条滑道”里可以一起比赛。` : S.role === 'host' ? '房间开好了。朋友用 iPad 相机扫二维码就能进来，也可以打开游戏输入房号。' : on ? '已经进房间，正在等朋友的画面…' : '一个人开房间，另一个人扫码或输入房号进来，不用登录。');
+  $('pnet').textContent = on ? `房间 ${S.code}` : '两个人一起滑';
+}
+async function openRoom() { if (busy) return; busy = true; netUI('正在开房间…'); try { const code = await net.host({ ...look }); $('code').textContent = code; const q = qrcode(0, 'M'); q.addData(location.href.split('#')[0].split('?')[0] + '#' + code); q.make(); const n = q.getModuleCount(), c = $('qr'), k = 6; c.width = c.height = (n + 4) * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#17324d'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 2) * k, (y + 2) * k, k, k); busy = false; netUI(); } catch { busy = false; netUI('现在连不上联机服务器，请检查网络再试。'); } }
+const WHY = { 'peer-unavailable': '没有找到这个房间，请看看房号对不对，朋友是不是还开着页面。', 'no-route': '找到房间了，但两台设备连不上。请两台连同一个 Wi-Fi 或手机热点再试。' };
+async function joinRoom(code) { if (busy) return; if (!/^\d{4}$/.test(code)) return netUI('房号是 4 位数字。'); busy = true; netUI('正在进房间，最多等 20 秒…'); try { await net.join(code, { ...look }); busy = false; netUI(); } catch (e) { busy = false; netUI(WHY[e?.type] || '现在连不上联机服务器，请检查网络再试。'); } }
+
+/* 去哪里 */
+function reset() { trail.clear(); timer = null; offT = 0; cabin = -1; camInit = true; snapPose = true; orbit = orbitP = 0; run = null; }
+function goRun(r, u = 0) { mode = 'ski'; reset(); const z = r.start - 14; place(P, centerX(r, z) + u, z, trackYaw(r, z)); show(); }
+function goTop() { mode = 'ski'; reset(); place(P, LIFT.x - 5 + (net.S.role === 'guest' ? 2 : -2), 34, 0); show(); }
+function goBase() { mode = 'ski'; reset(); place(P, 14, 1040, 0); show(); }
+function callLift() { quitRace(); mode = 'wait'; trail.clear(); timer = null; const c = nextCabin(net.clock() + .5); cabin = c.i; place(P, LIFT.x + 3.4 + (net.S.role === 'guest' ? 1.3 : 0), LIFT.z0 - 1, -Math.PI / 2); P.y += .18; snapPose = true; camInit = true; orbit = 0; toast('缆车马上来…'); show(); }
+function arrive() { goTop(); toast('到山顶了！'); setTimeout(() => { if (mode === 'ski' && view === 'play' && !race && P.z < 60) openRuns(); }, 900); }
+function backToRun() { const r = race ? race.r : runAt(P.x, P.z, 60) || RUNS.reduce((a, b) => Math.abs(lateral(a, P.x, clamp(P.z, a.start, a.finish))) < Math.abs(lateral(b, P.x, clamp(P.z, b.start, b.finish))) ? a : b); const z = clamp(P.z, r.start - 14, r.finish - 12); trail.clear(); camInit = snapPose = true; offT = 0; place(P, centerX(r, z), z, trackYaw(r, z)); }
+
+/* 比赛 */
+function beginRace(r) { const R = runById(r.run); race = { ...r, r: R, my: null, seen: 9, done: false }; mode = 'ski'; reset(); const z = R.start - 9; place(P, centerX(R, z) + (net.S.role === 'guest' ? 1.7 : -1.7), z, trackYaw(R, z)); race.id = r.id; freeze = true; editing = false; show(); sfx.tap(); }
+function quitRace() { if (!race) return; if (race.my === null) net.put({ fin: { id: race.id, ms: -1 } }); race = null; freeze = false; $('count').hidden = true; }
+function raceTick() {
+  if (!race) return; const left = race.at - Date.now();
+  if (freeze) { const n = Math.ceil(left / 1000); if (left <= 0) { freeze = false; $('count').textContent = '出发！'; $('count').style.fontSize = '110px'; sfx.go(); setTimeout(() => { $('count').hidden = true; $('count').style.fontSize = ''; }, 800); } else if (n <= 3 && n !== race.seen) { race.seen = n; $('count').hidden = false; $('count').textContent = n; sfx.tick(); } else if (n > 3 && race.seen === 9) { race.seen = 8; toast(`比赛：${race.r.name}`, 1300); } }
+  if (race.my === null && !freeze && P.z >= race.r.finish && !P.crash) { race.my = Date.now() - race.at; net.put({ fin: { id: race.id, ms: race.my } }); record(race.r, race.my); sfx.win(); toast(theirs() === null ? `${fmt(race.my)}，等朋友到终点…` : fmt(race.my), 2600); }
+  if (race.my !== null && !race.done && (theirs() !== null || !net.S.other)) finishRace();
+}
+const theirs = () => { const f = net.S.other?.fin; return race && f && f.id === race.id ? f.ms : null; };
+function finishRace() { if (!race || race.done) return; race.done = true; const o = theirs(), my = race.my, win = o === null || o < 0 || my <= o, tie = o === my, name = net.S.other ? SKINS[net.S.other.look.skin].name : '朋友'; const r = race.r; setTimeout(() => { if (!race || race.r !== r) return; $('end').querySelector('h2').textContent = tie ? '同时到达！' : win ? '你赢了！' : `${name}赢了！`; $('end').querySelector('p').textContent = `${r.name}，${o > 0 && !tie ? `只差 ${(Math.abs(o - my) / 1000).toFixed(2)} 秒` : o < 0 ? '朋友没有滑完' : '比赛结束'}`; const row = (n, ms, w) => { const d = document.createElement('div'); d.className = w ? 'w' : ''; d.append(Object.assign(document.createElement('span'), { textContent: n }), Object.assign(document.createElement('span'), { textContent: ms > 0 ? fmt(ms) : '未完成' })); return d; }; const a = row(`${SKINS[look.skin].name}（你）`, my, win), b = row(name, o ?? -1, !win); $('ranks').replaceChildren(...(win ? [a, b] : [b, a])); $('again').disabled = !net.S.other; lastRace = r.id; race = null; show('end'); }, 900); }
+let lastRace = 'snake';
+function record(r, ms) { if (!best[r.id] || ms < best[r.id]) { best[r.id] = Math.round(ms); store.set('best', best); return true; } return false; }
+
+/* 选滑道 */
+function openRuns() {
+  $('runtip').textContent = net.S.other ? '点“去滑”自己过去，点“比赛”两个人一起出发。' : '点一下就到起点，过了起点自动计时。'; $('runclose').textContent = mode === 'menu' ? '返回' : '先不选，自己逛逛';
+  $('runlist').replaceChildren(...RUNS.map(r => {
+    const d = document.createElement('div'); d.className = 'run'; const pts = []; for (let z = r.start; z <= r.finish; z += 8) pts.push(`${(23 + clamp((centerX(r, z) - r.lane) * .42, -19, 19)).toFixed(1)},${(5 + (z - r.start) / (r.finish - r.start) * 94).toFixed(1)}`); const c = r.color;
+    d.innerHTML = `<svg viewBox="0 0 46 104" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="${pts.join(' ')}" stroke="#fff" stroke-width="${8 + r.half * .25}"/><polyline points="${pts.join(' ')}" stroke="${c}" stroke-width="3.5"/></svg><div><b>${r.name}</b><em style="color:${c}">${r.level}</em><p>${r.note}</p>${best[r.id] ? `<small>最快 ${fmt(best[r.id])}</small>` : ''}</div><div></div>`;
+    const go = document.createElement('button'); go.textContent = '去滑'; go.onclick = () => { sfx.tap(); quitRace(); goRun(r); }; d.lastChild.append(go); if (net.S.other) { const b = document.createElement('button'); b.className = 'r'; b.textContent = '比赛'; b.onclick = () => { quitRace(); net.race(r.id); show(); }; d.lastChild.append(b); } return d;
+  })); show('runs');
+}
+
+/* 主页：换皮肤 */
+function thumbs() {
+  const s = new T.Scene(), cam = new T.PerspectiveCamera(26, 1, .1, 20), size = 168; s.add(new T.HemisphereLight('#ffffff', '#b9cfe6', 2.6)); const l = new T.DirectionalLight('#fff4e0', 2.4); l.position.set(2, 3, 4); s.add(l); cam.position.set(.55, 1.2, 2.75); cam.lookAt(0, 1.1, 0); const rt = new T.WebGLRenderTarget(size * 2, size * 2, { samples: 4 }), px = new Uint8Array(size * size * 16); rt.texture.colorSpace = T.SRGBColorSpace;
+  $('skins').replaceChildren(...SKINS.map((k, i) => {
+    const r = makeRider({ skin: i, gear: 'ski', deck: 0 }); r.pose({ x: 0, y: 0, z: 0, yaw: .1, lean: 0, crouch: .1, spin: 0, flip: 0, crash: 0, speed: 0, snap: 1 }, UP, .01); s.add(r.root); renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(s, cam); renderer.readRenderTargetPixels(rt, 0, 0, size * 2, size * 2, px); s.remove(r.root);
+    const c = document.createElement('canvas'), n = c.width = c.height = size * 2, g = c.getContext('2d'), im = g.createImageData(n, n); for (let y = 0; y < n; y++) im.data.set(px.subarray((n - 1 - y) * n * 4, (n - y) * n * 4), y * n * 4); g.putImageData(im, 0, 0);
+    const b = document.createElement('button'), img = new Image(); img.src = c.toDataURL(); img.alt = ''; b.append(img, k.name); b.onclick = () => { look.skin = i; redress(); menuUI(); sfx.tap(); }; return b;
+  })); renderer.setRenderTarget(null); renderer.setClearColor(0, 1); rt.dispose();
+  $('decks').replaceChildren(...DECKS.map((d, i) => { const b = document.createElement('button'); b.setAttribute('aria-label', d.name); b.append(deckCanvas(d, 40, 160)); b.onclick = () => { look.deck = i; redress(); menuUI(); sfx.tap(); }; return b; }));
+}
+function menuUI() { [...$('skins').children].forEach((b, i) => b.classList.toggle('on', i === look.skin)); [...$('decks').children].forEach((b, i) => b.classList.toggle('on', i === look.deck)); for (const b of $('gear').children) b.classList.toggle('on', b.dataset.v === look.gear); $('geartip').textContent = look.gear === 'ski' ? '更快、更稳，适合比速度' : '转弯更灵、跳得更高，适合做动作'; $('homefoot').hidden = editing; $('editfoot').hidden = !editing; }
+function home() { mode = 'menu'; editing = false; quitRace(); reset(); const r = runById('park'); place(P, centerX(r, 40) - 22, 44, Math.PI); menuUI(); show('menu'); }
+for (const b of $('gear').children) b.onclick = () => { look.gear = b.dataset.v; redress(); menuUI(); sfx.tap(); };
+$('solo').onclick = () => { openRuns(); }; $('duo').onclick = () => { netUI(); show('net'); }; $('editok').onclick = () => { editing = false; camInit = true; show(); };
+$('nopen').onclick = openRoom; $('njoin').onclick = () => joinRoom($('incode').value.trim()); $('incode').onkeydown = e => { if (e.key === 'Enter') joinRoom(e.target.value.trim()); };
+$('nstart').onclick = () => mode === 'menu' ? openRuns() : show(); $('nleave').onclick = () => { if (net.S.role) { net.leave(); netUI(); } else mode === 'menu' ? show('menu') : show('pause'); };
+$('runclose').onclick = () => { if (mode === 'menu') show('menu'); else show(); };
+$('bpause').onclick = () => { $('ptip').textContent = net.S.other ? '朋友那边不会停下来。' : ''; $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; $('plook').hidden = mode !== 'ski' || !!race; $('pfull').hidden = !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen; netUI(); show('pause'); };
+$('resume').onclick = () => show(); $('pruns').onclick = openRuns; $('pquit').onclick = home; $('pnet').onclick = () => { netUI(); show('net'); };
+$('plook').onclick = () => { editing = true; menuUI(); camInit = true; show('menu'); }; $('psound').onclick = () => { snd.setMuted(!snd.muted); store.set('muted', snd.muted); $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; };
+$('pfull').onclick = () => { const d = document, e = d.documentElement; if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else (e.requestFullscreen || e.webkitRequestFullscreen).call(e)?.catch?.(() => { }); show(); };
+$('bback').onclick = () => { if (mode === 'ski' && !freeze) backToRun(); }; $('again').onclick = () => { net.race(lastRace); show(); }; $('endruns').onclick = openRuns; $('endlift').onclick = callLift;
+$('act').onclick = () => { sfx.tap(); if (mode === 'ski') callLift(); else if (mode === 'lift') arrive(); };
+
+/* 操作：左手拖动转向，右手按钮；键盘也能玩 */
+const keys = new Set(), hold = { go: 0, brake: 0 }; let steerId = null, steerX = 0, steer = 0, camId = null, camLast = null, jumpQ = 0;
+const stickMove = v => { steer = clamp(v, -1, 1); $('stick').firstElementChild.style.transform = `translateX(${steer * 58}px)`; };
+function releaseAll() { keys.clear(); hold.go = hold.brake = 0; steerId = camId = null; stickMove(0); for (const k of document.querySelectorAll('.k')) k.classList.remove('on'); }
+const pad = $('pad'); pad.addEventListener('pointerdown', e => { snd.unlock(); try { pad.setPointerCapture(e.pointerId); } catch { } if (view === 'play' && mode === 'ski' && e.clientX < W * .55) { if (steerId === null) { steerId = e.pointerId; const s = $('stick').getBoundingClientRect(), cx = s.left + s.width / 2, near = Math.abs(e.clientX - cx) < s.width * .75 && Math.abs(e.clientY - s.top - s.height / 2) < 150; steerX = near ? cx : e.clientX; stickMove((e.clientX - steerX) / 62); } } else if (camId === null) { camId = e.pointerId; camLast = [e.clientX, e.clientY]; } });
+pad.addEventListener('pointermove', e => { if (e.pointerId === steerId) { const v = (e.clientX - steerX) / 62; if (Math.abs(v) > 1.25) steerX = e.clientX - Math.sign(v) * 62 * 1.25; stickMove(v); } else if (e.pointerId === camId) { orbit -= (e.clientX - camLast[0]) * .007; orbitP = clamp(orbitP + (e.clientY - camLast[1]) * .004, -.25, .9); camLast = [e.clientX, e.clientY]; } });
+const lift = e => { if (e.pointerId === steerId) { steerId = null; stickMove(0); } if (e.pointerId === camId) camId = null; }; for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) pad.addEventListener(t, lift);
+for (const [id, f] of [['kj', on => { if (on) jumpQ = .14; }], ['kg', on => { hold.go = on; }], ['kb', on => { hold.brake = on; }]]) { const b = $(id); b.addEventListener('pointerdown', e => { snd.unlock(); try { b.setPointerCapture(e.pointerId); } catch { } b.classList.add('on'); f(1); }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => { b.classList.remove('on'); f(0); }); }
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; const k = e.code; if (/^(Arrow|Space)/.test(k) && view === 'play') e.preventDefault(); if (e.repeat) return; snd.unlock(); keys.add(k); if (k === 'Space' && view === 'play') jumpQ = .14; if (k === 'Escape' && mode !== 'menu') view === 'play' ? $('bpause').click() : view === 'pause' && show(); }); addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', releaseAll);
+document.addEventListener('pointerdown', () => snd.unlock(), true); for (const t of ['gesturestart', 'contextmenu', 'dblclick']) document.addEventListener(t, e => e.preventDefault()); document.addEventListener('touchmove', e => { if (!e.target.closest('.side,.ov')) e.preventDefault(); }, { passive: false });
+const any = (...k) => k.some(c => keys.has(c));
+function input(dt) { jumpQ = Math.max(0, jumpQ - dt); const k = (any('ArrowRight', 'KeyD') ? 1 : 0) - (any('ArrowLeft', 'KeyA') ? 1 : 0); return { steer: k || Math.sign(steer) * Math.pow(Math.abs(steer), 1.25), go: !!hold.go || any('ArrowUp', 'KeyW', 'ShiftLeft'), brake: !!hold.brake || any('ArrowDown', 'KeyS'), jump: false }; }
+
+/* 滑行中的事件 */
+function events() {
+  for (const [t, a] of P.ev) {
+    if (t === 'air' && a !== 'drop') sfx.jump(); if (t === 'crash') { sfx.crash(); toast(a === 'tree' ? '撞树啦！' : '差一点就翻过来了'); spray.puff(P.x, P.y + .3, P.z, 0, 2, 0, 50, 2.2); trail.clear(); } if (t === 'wobble') { toast('没站稳'); sfx.land(); }
+    if (t === 'land' && a.t > .25) { sfx.land(); spray.puff(P.x, P.y, P.z, P.vx * .4, 1, P.vz * .4, 16, 1.4); const names = []; if (a.flip) names.push('后空翻'); if (a.turns) names.push(a.turns * 360 + ' 度转体'); if (!names.length && a.t > 1.5) names.push('大飞跃'); if (names.length) { const n = (a.flip ? 3 : 0) + a.turns * 2 + (a.t > 1.5 ? 1 : 0); addStars(n); toast(`${names.join(' + ')}！星星 +${n}`); sfx.trick(); } }
+  } P.ev.length = 0;
+}
+const addStars = n => { starTotal += n; store.set('stars', starTotal); };
+function collect(now) { for (let i = 0; i < STARS.length; i++) { const s = STARS[i], dz = s.z - P.z; if (dz > 3 || dz < -3) continue; const dx = s.x - P.x, dy = s.y - P.y - .7; if (dx * dx + dz * dz < 2.4 && Math.abs(dy) < 1.7 && !(gone.get(i) > now)) { gone.set(i, now + 25); combo = comboT > now ? combo + 1 : 0; comboT = now + 1.4; addStars(1); sfx.star(combo); } } }
+function timing(dt, z0) {
+  const r = runAt(P.x, P.z, 3); if (!race) {
+    if (P.run && z0 < P.run.start && P.z >= P.run.start) { timer = { r: P.run, t: performance.now() }; toast(P.run.name + '，出发！', 1100); }
+    if (timer) { const off = Math.abs(lateral(timer.r, P.x, P.z)) - timer.r.half; if (P.z >= timer.r.finish) { const ms = performance.now() - timer.t, had = best[timer.r.id], nb = record(timer.r, ms); toast(nb && had ? `${fmt(ms)}，新纪录！` : `${timer.r.name} ${fmt(ms)}`, 3200); sfx.win(); timer = null; } else if (off > 22 || P.z < timer.r.start - 5) { timer = null; toast('离开滑道，计时取消'); } }
+  } else if (race.my === null) { const off = Math.abs(lateral(race.r, P.x, P.z)) - race.r.half; offT = off > 9 ? offT + dt : 0; if (offT > 1) { toast('回到滑道'); backToRun(); } }
+  run = r;
+}
+
+/* 镜头 */
+const cp = new T.Vector3(), ct = new T.Vector3(), look3 = new T.Vector3(); let fov = 60;
+function cam(dt, t) {
+  let shift = 0, want = 60; const port = W / Hh < 1;
+  if (view === 'menu' || mode === 'menu') { const a = P.yaw + .42 + orbit + Math.sin(t * .25) * .12, d = port ? 4.6 : 4.1; cp.set(P.x + Math.sin(a) * d, P.y + 1.35 + orbitP, P.z + Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + .4); ct.set(P.x, P.y + (port ? .1 : .82), P.z); want = 44; shift = view === 'menu' && !port ? .22 : 0; camera.position.copy(cp); look3.copy(ct); }
+  else if (mode === 'lift' || mode === 'wait') { const c = cabinPos(cabin, net.clock()), on = mode === 'lift', a = on ? 1.98 + orbit : -1.9 + orbit, d = on ? 8.5 : 6.5, b = on ? c : { x: P.x, y: P.y, z: P.z }; ct.set(b.x, b.y + 1.5, b.z); cp.set(b.x + Math.sin(a) * d, b.y + 3 + orbitP * 6, b.z - Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + 1); camera.position.lerp(cp, camInit ? 1 : 1 - Math.exp(-dt * 7)); if (on && !camInit) camera.position.z += cabinV; look3.copy(ct); }
+  else {
+    const sp = P.speed, dir = sp > 2 && !P.crash ? Math.atan2(P.vx, P.vz) : P.yaw, to = P.air ? dir : dir + wrap(P.yaw - dir) * .35; if (camInit) camYaw = P.yaw; camYaw += wrap(to - camYaw) * (1 - Math.exp(-dt * (P.crash ? 1 : 4.2))); if (camId === null) { orbit *= Math.exp(-dt * 2.5); orbitP *= Math.exp(-dt * 2.5); }
+    const a = camYaw + orbit, d = (port ? 6.6 : 5.6) + sp * .055, [, gz] = grad(P.x, P.z), h = 2.35 + (P.air ? .5 : 0) + orbitP * 5; cp.set(P.x - Math.sin(a) * d, P.y + h + .28 * d * .55, P.z - Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + 1.3); if (camInit) camera.position.copy(cp); else { camera.position.x = cp.x; camera.position.z = cp.z; camera.position.y += (cp.y - camera.position.y) * (1 - Math.exp(-dt * 11)); }
+    ct.set(P.x + Math.sin(a) * 5, P.y + .75 + gz * 4 * Math.cos(a), P.z + Math.cos(a) * 5); if (camInit) look3.copy(ct); else { look3.x = ct.x; look3.z = ct.z; look3.y += (ct.y - look3.y) * (1 - Math.exp(-dt * 12)); } want = 60 + clamp(sp - 8, 0, 20) * .75;
+  }
+  camInit = false; fov += (want - fov) * Math.min(1, dt * 4); camera.fov = port ? Math.min(88, fov * 1.22) : fov; if (shift) camera.setViewOffset(W, Hh, W * shift, 0, W, Hh); else camera.clearViewOffset(); camera.updateProjectionMatrix(); camera.lookAt(look3);
+}
+let cabinV = 0;
+
+/* 小地图 */
+const mx = x => 120 + x / 540 * 112, mz = z => 14 + clamp(z, 0, 1110) / 1110 * 352, mapBase = document.createElement('canvas'); mapBase.width = 240; mapBase.height = 380; { const g = mapBase.getContext('2d'); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#ffffff80'; g.setLineDash([5, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(mx(0), mz(LIFT.z1)); g.lineTo(mx(0), mz(LIFT.z0)); g.stroke(); g.setLineDash([]); for (const r of RUNS) { g.beginPath(); for (let z = r.start; z <= r.finish; z += 6) g.lineTo(mx(centerX(r, z)), mz(z)); g.strokeStyle = '#fff'; g.lineWidth = 9; g.stroke(); g.strokeStyle = r.color; g.lineWidth = 5; g.stroke(); } }
+function drawMap() { const g = $('map').getContext('2d'); g.clearRect(0, 0, 240, 380); g.drawImage(mapBase, 0, 0); const dot = (x, z, c) => { g.beginPath(); g.arc(mx(x), mz(z), 10, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); }; if (friend.s) dot(friend.s[0], friend.s[2], '#2b7fe0'); dot(P.x, P.z, '#ff6a2b'); }
+
+function hud(now) {
+  $('speed').textContent = Math.round((mode === 'ski' ? P.speed : 0) * 3.6); $('stars').textContent = starTotal; const r = race?.r || timer?.r || run; $('rname').textContent = mode === 'lift' ? '缆车' : mode === 'wait' ? '等缆车' : r ? r.name : P.z > 985 ? '山脚' : P.z < 70 ? '山顶' : '野雪';
+  $('time').textContent = race && !freeze ? fmt(race.my ?? Math.max(0, Date.now() - race.at)) : timer ? fmt(performance.now() - timer.t) : ''; const base = mode === 'ski' && P.z > 975 && !race; $('act').hidden = !(base || mode === 'lift'); if (!$('act').hidden) $('act').textContent = base ? '坐缆车上山' : '直接到山顶';
+  $('keys').hidden = $('stick').hidden = mode !== 'ski'; $('bback').hidden = mode !== 'ski' || P.z > 985; const S = net.S; $('friend').hidden = !S.role; if (S.role) $('friend').textContent = !S.other ? `房号 ${S.code}` : S.lost ? '朋友的网络断了' : friend.s ? friend.s[11] === 2 ? '朋友在缆车上' : `朋友离你 ${Math.round(Math.hypot(friend.s[0] - P.x, friend.s[2] - P.z))} 米` : '朋友来了'; drawMap();
+}
+
+/* 主循环 */
+const nrm = new T.Vector3(), state = { }; const normal = (x, y, z) => { if (y - groundY(x, z) > 2.6) return UP; const e = .5, f = (a, b) => groundY(a, b) + rampY(a, b), gx = (f(x + e, z) - f(x - e, z)) / (2 * e), gz = (f(x, z + e) - f(x, z - e)) / (2 * e); return nrm.set(-clamp(gx, -.9, .9), 1, -clamp(gz, -.9, .9)).normalize(); };
+let last = performance.now(), sent = 0, hudT = 0, airN = new T.Vector3(0, 1, 0);
+const seat = role => role === 'guest' ? .55 : role === 'host' ? -.55 : 0;
+function frame(ms) {
+  requestAnimationFrame(frame); const raw = (ms - last) / 1000; last = ms; const dt = clamp(raw, .001, .1), now = ms / 1000, clock = net.clock(); if (toastT && ms > toastT) { toastT = 0; $('toast').classList.remove('on'); }
+  if (raw > .024 && raw < .2 && view === 'play') { if (++slow > 90 && dpr > 1) { dpr = Math.max(1, dpr - .25); slow = 0; resize(); } } else slow = Math.max(0, slow - .5);
+  raceTick(); const paused = view === 'pause' && !net.S.other && !race; let mounted = false;
+  if (mode === 'ski' && !freeze && !paused && !editing) { const inp = view === 'play' ? input(dt) : { steer: 0, go: false, brake: true, jump: false }; if (race?.my != null) { inp.brake = P.z > race.r.finish + 25; inp.go = false; } if (window.__auto && run) Object.assign(inp, pilot(P, run)); if (jumpQ > 0 && view === 'play' && !P.crash) { inp.jump = true; jumpQ = 0; } const z0 = P.z; step(P, inp, dt); events(); timing(dt, z0); collect(now); if (!P.air && !P.crash && P.speed > 5) { const n = Math.min(4, P.slip * .55 + Math.abs(P.lean) * P.speed * .06); if (Math.random() < n) spray.puff(P.x - Math.sin(P.yaw) * .5, P.y, P.z - Math.cos(P.yaw) * .5, P.vx * .35 + Math.cos(P.yaw) * P.lean * 2, 1.1, P.vz * .35 - Math.sin(P.yaw) * P.lean * 2, Math.ceil(n), .7); } trail.tick(P, P.gear === 'board', !P.air && !P.crash); }
+  if (mode === 'wait') { const p = cabinPhase(cabin, clock); if (p < .06) { mode = 'lift'; camInit = false; toast('上车！', 900); sfx.tap(); } }
+  if (mode === 'lift') { const c = cabinPos(cabin, clock), b = cabinPos(cabin, clock - dt); if (!c.up || c.s > .985) arrive(); else { cabinV = c.z - b.z; P.x = c.x + seat(net.S.role); P.y = c.y + .42; P.z = c.z; P.yaw = Math.PI; P.speed = 0; mounted = true; } }
+  if (mode === 'menu') P.yaw = Math.PI;
+  Object.assign(state, { x: P.x, y: P.y, z: P.z, yaw: P.yaw, lean: P.lean, crouch: P.crouch, air: P.air, spin: P.spin, flip: P.flip, crash: P.crash, sit: mounted, speed: mode === 'ski' && !freeze ? P.speed : 0, snap: snapPose }); snapPose = false;
+  if (P.air) airN.lerp(UP, dt * 1.5).normalize(); else airN.copy(mounted ? UP : normal(P.x, P.y, P.z)); rider.pose(state, airN, dt);
+  if (net.S.role) { if (ms - sent > 45) { sent = ms; const f = v => Math.round(v * 100) / 100; net.put({ s: [f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake] }); } drawFriend(dt, clock); } else friend.s = null;
+  spray.tick(dt); cam(dt, now); snd.ride(mode === 'ski' && !paused ? P.speed : mode === 'lift' ? 5 : 0, mode === 'ski' ? P.slip : 0, P.air || mode !== 'ski'); G.frame(clock, dt, P, gone, now); if (ms - hudT > 70 && mode !== 'menu') { hudT = ms; hud(now); }
+}
+const fn = new T.Vector3(0, 1, 0);
+function drawFriend(dt, clock) {
+  const s = net.sample(); friend.s = s; const R = friend.rider; if (!R) return; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = friend.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); x = c.x + seat(net.S.role === 'host' ? 'guest' : 'host'); y = c.y + .42; z = c.z; yaw = Math.PI; }
+  if (air) fn.lerp(UP, dt * 1.5).normalize(); else fn.copy(sit ? UP : normal(x, y, z)); R.pose({ x, y, z, yaw, lean, crouch, air: !!air, spin, flip, crash, sit, speed, snap: friend.snap }, fn, dt); friend.snap = false; friend.tag.position.set(x, y + 2.1, z); friend.trail.tick({ x, z, yaw }, R.look.gear === 'board', !sit && !air && !crash); if (!air && !sit && speed > 6 && Math.random() < Math.abs(lean) + (s[13] ? .8 : 0)) spray.puff(x, y, z, 0, 1, speed * .3, 2, .7);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (view === 'play' && mode === 'ski' && !net.S.role) $('bpause').click(); } last = performance.now(); });
+$('view').addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').hidden = false; $('load').lastElementChild.textContent = '画面断了，正在重新打开…'; setTimeout(() => location.reload(), 800); });
+
+thumbs(); home(); const code = location.hash.slice(1); if (/^\d{4}$/.test(code)) { history.replaceState(null, '', location.pathname + location.search); $('incode').value = code; netUI(); show('net'); joinRoom(code); }
+if (new URLSearchParams(location.search).has('debug')) window.__ski = { P, net, G, RUNS, goRun, goTop, callLift, step: () => ({ mode, view, run: run?.id, timer: timer && performance.now() - timer.t, race, dpr, friend: friend.s }), info: () => renderer.info.render };
+$('load').hidden = true; requestAnimationFrame(t => { last = t; frame(t); });
