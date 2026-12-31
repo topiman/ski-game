@@ -4,10 +4,11 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
-// 坐标：z 往下坡方向增大，x 向东；山顶在 z≈0，山脚平地从 z≈1050 开始。
-export const TOP_Z = 12, BASE_Z = 1062, FINISH_Z = 960;
+// 坐标：z 往下坡方向增大，x 向东；山顶在 z≈0，山脚平地从 z≈1930 开始。
+export const TOP_Z = 12, FINISH_Z = 1840, BASE_Z = FINISH_Z + 102, FOOT_Z = FINISH_Z + 25; // 过了 FOOT_Z 就算山脚
+const F = FINISH_Z;
 export const RUNS = [
-  { id: 'mini', name: '练习小坡', level: '入门', color: '#35b56a', lane: -470, half: 21, start: 690, finish: FINISH_Z, amp: 0, wl: 300, wall: 1.5, drag: 1.7, note: '短短的一段，先学转弯和起跳' },
+  { id: 'mini', name: '练习小坡', level: '入门', color: '#35b56a', lane: -470, half: 21, start: F - 540, finish: FINISH_Z, amp: 0, wl: 300, wall: 1.5, drag: 1.7, note: '最短的一条，先学转弯和起跳' },
   { id: 'easy', name: '彩虹大道', level: '简单', color: '#35b56a', lane: -345, half: 19, start: 80, finish: FINISH_Z, amp: 13, wl: 440, wall: 1.5, drag: 1.3, note: '又宽又平缓' },
   { id: 'forest', name: '森林小径', level: '中等', color: '#2b7fe0', lane: -215, half: 9.5, start: 80, finish: FINISH_Z, amp: 20, wl: 330, wall: 1.8, drag: 1.1, note: '在松树中间穿行' },
   { id: 'snake', name: 'S 弯大道', level: '中等', color: '#2b7fe0', lane: -92, half: 13, start: 80, finish: FINISH_Z, amp: 37, wl: 232, wall: 3.6, drag: 1, note: '连续大 S 弯，弯道外侧有雪墙' },
@@ -35,12 +36,12 @@ const hash = (x, y) => { let h = Math.imul(x, 374761393) + Math.imul(y, 66826526
 export function noise(x, y) { const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g); return lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v); }
 
 /* 整座山的坡面 */
-const BASE = (() => { const a = new Float32Array(1500); let y = 0; for (let i = 1499; i >= 0; i--) { const z = i - 100; a[i] = y; y += .3 * smooth(28, 85, z) * (1 - smooth(990, 1050, z)); } return a; })();
-export const baseY = z => { const f = clamp(z + 100, 0, 1498.99), i = f | 0; return lerp(BASE[i], BASE[i + 1], f - i); };
+const BASE = (() => { const a = new Float32Array(F + 540); let y = 0; for (let i = F + 539; i >= 0; i--) { const z = i - 100; a[i] = y; y += .3 * smooth(28, 85, z) * (1 - smooth(F + 30, F + 90, z)); } return a; })();
+export const baseY = z => { const f = clamp(z + 100, 0, F + 538.99), i = f | 0; return lerp(BASE[i], BASE[i + 1], f - i); };
 export const TOP_Y = baseY(0);
 
 function shape(x, z) {
-  const flat = Math.max(1 - smooth(20, 70, z), smooth(1000, 1050, z)), lift = 1 - smooth(9, 26, Math.abs(x));
+  const flat = Math.max(1 - smooth(20, 70, z), smooth(F + 40, F + 90, z)), lift = 1 - smooth(9, 26, Math.abs(x));
   let open = Math.max(flat, lift), y = 0, keep = 1; const us = [];
   for (const r of RUNS) {
     const u = lateral(r, x, z), a = Math.abs(u); if (a > r.half + 60) continue;
@@ -55,11 +56,11 @@ function shape(x, z) {
     y += r.wall * e * others * smooth(r.half * .72, r.half + 8, a) * (1 - smooth(r.half + 11, r.half + 32, a));
   }
   y += (1 - open) * (2 + 9 * noise(x / 55, z / 55) + 1.6 * noise(x / 15 + 9, z / 15));
-  return [baseY(z) + y, (1 - keep) * (1 - smooth(1010, 1070, z))];
+  return [baseY(z) + y, (1 - keep) * (1 - smooth(F + 50, F + 110, z))];
 }
 
 /* 高度网格：画面和物理用同一份 */
-export const X0 = -546, Z0 = -60, CELL = 3, NX = 365, NZ = 421;
+export const X0 = -546, Z0 = -60, CELL = 3, NX = 365, NZ = Math.ceil((F + 240 + 60) / 3) + 1;
 export const H = new Float32Array(NX * NZ), PISTE = new Float32Array(NX * NZ);
 for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const [h, p] = shape(X0 + i * CELL, Z0 + j * CELL); H[j * NX + i] = h; PISTE[j * NX + i] = p; }
 export function groundY(x, z) { // 和画面用同样的三角形插值
@@ -72,13 +73,13 @@ export function grad(x, z, e = 1.5) { return [(groundY(x + e, z) - groundY(x - e
 /* 起跳小坡 */
 export const RAMPS = [];
 const ramp = (id, z, u, w, len, h) => { const r = runById(id), s = slopeX(r, z), c = Math.sqrt(1 + s * s); RAMPS.push({ run: id, x: centerX(r, z) + u * c, z, yaw: Math.atan(s), w, len, h }); };
-ramp('mini', 760, -7, 7, 6, .7); ramp('mini', 835, 7, 7, 6, .9); ramp('mini', 895, -5, 8, 6.5, 1);
-ramp('easy', 250, 7, 7, 6, .8); ramp('easy', 470, -7, 7, 6, .9); ramp('easy', 700, 5, 8, 6.5, 1.1);
-ramp('forest', 372, 0, 7, 6, .9); ramp('forest', 700, 0, 7, 6, 1);
-ramp('snake', 312, 0, 6, 6, .9); ramp('snake', 544, 0, 6, 6, .9); ramp('snake', 776, 0, 6, 6, 1);
-[[170, -8, 1], [170, 8, 1.4], [265, 0, 1.5], [360, -8, 1.8], [360, 8, 1.2], [455, 0, 1.8], [555, -8, 1.3], [555, 8, 2], [655, 0, 2], [750, -8, 2.2], [750, 8, 1.4], [850, 0, 2.2]].forEach(([z, u, h]) => ramp('park', z, u, 8, 5 + h * 2, h));
-ramp('canyon', 392, 0, 6, 5.5, .8); ramp('canyon', 704, 0, 6, 5.5, .9);
-ramp('black', 330, -6, 8, 8, 1.6); ramp('black', 520, 6, 8, 8, 1.6); ramp('black', 850, 0, 9, 8.5, 1.9);
+[[70, -7, .7], [145, 7, .9], [215, -5, 1], [300, 6, .9], [385, -7, 1], [455, 4, 1.1]].forEach(([d, u, h]) => ramp('mini', F - 540 + d, u, 7, 6, h));
+for (const d of [0, 880]) { ramp('easy', d + 250, 7, 7, 6, .8); ramp('easy', d + 470, -7, 7, 6, .9); ramp('easy', d + 700, 5, 8, 6.5, 1.1); }
+for (const z of [372, 700, 1032, 1360, 1692]) ramp('forest', z, 0, 7, 6, .95);
+for (let z = 312; z < F - 100; z += 232) ramp('snake', z, 0, 6, 6, .95);
+[[170, -8, 1], [170, 8, 1.4], [265, 0, 1.5], [360, -8, 1.8], [360, 8, 1.2], [455, 0, 1.8], [555, -8, 1.3], [555, 8, 2], [655, 0, 2], [750, -8, 2.2], [750, 8, 1.4], [850, 0, 2.2]].forEach(([z, u, h]) => { ramp('park', z, u, 8, 5 + h * 2, h); ramp('park', z + 880, -u, 8, 5 + h * 2, h); }); ramp('park', 950, 0, 8, 8, 1.5);
+for (let z = 392; z < F - 100; z += 312) ramp('canyon', z, 0, 6, 5.5, .85);
+for (const d of [0, 760]) { ramp('black', d + 330, -6, 8, 8, 1.6); ramp('black', d + 520, 6, 8, 8, 1.6); ramp('black', d + 850, 0, 9, 8.5, 1.9); }
 for (const r of RAMPS) { r.s = Math.sin(r.yaw); r.c = Math.cos(r.yaw); }
 export const rampCurve = t => Math.pow(t, 1.45);
 export function rampLocal(r, x, z) { const dx = x - r.x, dz = z - r.z; return [dx * r.s + dz * r.c, dx * r.c - dz * r.s]; } // 沿坡、横向
@@ -90,10 +91,10 @@ export function rampY(x, z) {
 export const TREES = [];
 {
   const R = rng(20270101);
-  for (let z = -40; z < 1175; z += 8.5) for (let x = -535; x < 536; x += 8.5) {
+  for (let z = -40; z < F + 215; z += 8.5) for (let x = -535; x < 536; x += 8.5) {
     const px = x + (R() - .5) * 6.5, pz = z + (R() - .5) * 6.5, s = .75 + R() * .75, pick = R();
     if (Math.abs(px) < 17) continue;
-    if (pz < 78 && pz > -22 || pz > 985 && pz < 1150) continue;
+    if (pz < 78 && pz > -22 || pz > F + 25 && pz < F + 190) continue;
     let near = 1e9, id = ''; for (const r of RUNS) { if (pz < r.start - 40) continue; const d = Math.abs(lateral(r, px, pz)) - r.half; if (d < near) { near = d; id = r.id; } }
     const wall = id === 'canyon' ? 9 : 4; if (near < wall) continue;
     let p = .1 + .32 * smooth(.35, .7, noise(px / 70 + 40, pz / 70)); if (id === 'forest' && near < 30) p = .62; if (Math.abs(px) > 500) p = .5; if (id === 'mini' && near < 22) p *= .4;
@@ -118,8 +119,8 @@ export const STARS = [];
 }
 
 /* 缆车：位置只由时间决定，两台设备算出来一样 */
-export const LIFT = { x: 5, z0: BASE_Z + 14, z1: TOP_Z - 14, n: 22, up: 46, hang: 4.5 }; LIFT.period = LIFT.up * 2;
-export const TOWERS = [LIFT.z0, ...Array.from({ length: 9 }, (_, i) => 1012 - i * 117), LIFT.z1].map((z, i, a) => ({ z, y: groundY(0, z) + (i === 0 || i === a.length - 1 ? 5 : 14) }));
+export const LIFT = { x: 5, z0: BASE_Z + 14, z1: TOP_Z - 14, n: 30, up: 64, hang: 4.5 }; LIFT.period = LIFT.up * 2;
+export const TOWERS = [LIFT.z0, ...Array.from({ length: 16 }, (_, i) => F + 52 - i * (F - 24) / 15), LIFT.z1].map((z, i, a) => ({ z, y: groundY(0, z) + (i === 0 || i === a.length - 1 ? 5 : 14) }));
 export function cableY(z) {
   const last = TOWERS.length - 1; for (let i = 0; i < last; i++) { const a = TOWERS[i], b = TOWERS[i + 1]; if (z <= a.z && z >= b.z) { const t = (a.z - z) / (a.z - b.z); return lerp(a.y, b.y, t) - (i === 0 || i === last - 1 ? .4 : 2) * 4 * t * (1 - t); } }
   return z > TOWERS[0].z ? TOWERS[0].y : TOWERS[last].y;

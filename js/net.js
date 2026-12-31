@@ -6,7 +6,7 @@ export const MAX = 6;
 const num = (v, a, b, d = 0) => typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d;
 const cleanLook = l => l && typeof l === 'object' ? { skin: num(l.skin, 0, 7) | 0, gear: l.gear === 'board' ? 'board' : 'ski', deck: num(l.deck, 0, 5) | 0, helmet: num(l.helmet, 0, 5) | 0, goggle: num(l.goggle, 0, 5) | 0, glove: num(l.glove, 0, 5) | 0, coat: num(l.coat, 0, 5) | 0 } : null;
 const cleanFin = f => f && typeof f === 'object' ? { id: num(f.id, 0, 1e9), ms: num(f.ms, -1, 1e7, -1) } : null;
-const cleanState = s => Array.isArray(s) && s.length >= 17 ? Array.from({ length: 23 }, (_, i) => num(s[i], -1e5, 1e5)) : null;
+const cleanState = s => Array.isArray(s) && s.length >= 17 ? Array.from({ length: 30 }, (_, i) => num(s[i], -1e5, 1e5)) : null;
 const me = (() => { const n = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); try { const o = sessionStorage.getItem('xuefeng.gid') || n; sessionStorage.setItem('xuefeng.gid', o); return o; } catch { return n; } })(); // 刷新网页后还是同一个人
 export function makeNet(cb) {
   const room = window.Peer && window.makeRtc ? window.makeRtc() : null;
@@ -38,7 +38,7 @@ export function makeNet(cb) {
       const d = p.presence, look = cleanLook(d.look); if (!look || now - p.updatedAt > 9000) continue; let o = [...S.others.values()].find(q => q.gid === gid);
       if (!o) { if (S.others.size >= MAX - 1) { const old = [...S.others.values()].find(q => !here.has(q.gid)); if (!old) continue; part(old, 'left'); } let slot = 1; while (S.others.has(slot)) slot++; o = meet(slot, look, { gid, ask: d.ask?.n ?? 0 }); changed = true; }
       o.peer = p.peer; if (d === o.seen) continue; o.seen = d;
-      dress(o, look); o.fin = cleanFin(d.fin); if (d.ask && typeof d.ask.n === 'number' && d.ask.n !== o.ask) { o.ask = d.ask.n; if (runById(d.ask.run)) startRace(d.ask.run); }
+      dress(o, look); o.fin = cleanFin(d.fin); if (d.ask && typeof d.ask.n === 'number' && d.ask.n !== o.ask) { o.ask = d.ask.n; if (runById(d.ask.run)) startRace(d.ask.run, !!d.ask.items); }
     }
     const list = [...S.others.values()], members = list.map(o => ({ i: o.slot, gid: o.gid, look: o.look, fin: o.fin })), sig = JSON.stringify(members); if (sig !== hostHear.sig) { hostHear.sig = sig; put({ members, full: list.length >= MAX - 1 }); } if (changed) cb.change();
   }
@@ -52,9 +52,9 @@ export function makeNet(cb) {
     const host = S.others.get(0) || meet(0, look); dress(host, look); host.fin = cleanFin(d.fin); const seen = new Set([0]);
     for (const m of members) { if (m === self) continue; const i = num(m.i, 1, MAX - 1, 0) | 0, l = cleanLook(m.look); if (!i || !l || i === S.slot) continue; seen.add(i); let o = S.others.get(i); if (o && o.gid !== m.gid) { part(o, 'left'); o = null; } o ||= meet(i, l, { gid: m.gid }); dress(o, l); o.fin = cleanFin(m.fin); }
     for (const o of [...S.others.values()]) if (!seen.has(o.slot)) part(o, 'left');
-    const r = d.race; if (r && runById(r.run)) { const id = num(r.id, 0, 1e9), at = num(r.at, 0, 1e14); if (raceSeen !== id) { const first = raceSeen === null; raceSeen = id; S.race = { id, run: r.run, at: at - S.offset, slots: Array.isArray(r.slots) ? r.slots.slice(0, MAX).map(v => num(v, 0, MAX - 1) | 0) : [0, 1] }; if ((!first || at > t) && S.race.slots.includes(S.slot)) cb.race(S.race); } } else raceSeen ??= 0;
+    const r = d.race; if (r && runById(r.run)) { const id = num(r.id, 0, 1e9), at = num(r.at, 0, 1e14); if (raceSeen !== id) { const first = raceSeen === null; raceSeen = id; S.race = { id, run: r.run, items: !!r.items, at: at - S.offset, slots: Array.isArray(r.slots) ? r.slots.slice(0, MAX).map(v => num(v, 0, MAX - 1) | 0) : [0, 1] }; if ((!first || at > t) && S.race.slots.includes(S.slot)) cb.race(S.race); } } else raceSeen ??= 0;
   }
-  function startRace(run) { if (api.racing()) return; const r = { id: Math.random() * 1e8 | 0, run, at: Date.now() + 4600, slots: [0, ...[...S.others.keys()].sort()] }; S.race = r; put({ race: r }); cb.race(r); }
+  function startRace(run, items) { if (api.racing()) return; const r = { id: Math.random() * 1e8 | 0, run, at: Date.now() + 4600, slots: [0, ...[...S.others.keys()].sort()], items: !!items }; S.race = r; put({ race: r }); cb.race(r); }
   if (room) room.onPeers(() => { if (S.role === 'host') hostHear(); else if (S.role === 'guest') guestHear(); });
   if (room) room.onFast((from, d) => { if (S.role) fast(from, d); });
   setInterval(() => { if (!S.role || !room) return; const now = Date.now(); if (S.role === 'guest') { const p = room.peers()[0]; if (p) lastSeen = Math.max(lastSeen, p.updatedAt); } if (now - pingAt > (pings.length < 12 ? 150 : 1000)) { pingAt = now; room.fast({ a: now }); } }, 50);
@@ -70,9 +70,9 @@ export function makeNet(cb) {
     async host(look) { api.leave(); const code = await room.host(); S.role = 'host'; S.code = code; S.slot = 0; mine = {}; hostHear.sig = ''; put({ look, members: [] }); return code; },
     async join(code, look) { api.leave(); mine = {}; await room.join(code); S.role = 'guest'; S.code = code; S.slot = 1; S.joined = Date.now(); raceSeen = null; gone = 0; put({ gid: me, look }); lastSeen = Date.now(); },
     leave() { if (!room) return; const bye = S.role === 'host' && S.others.size, had = [...S.others.values()]; S.role = null; S.code = ''; S.offset = 0; S.rtt = 0; S.route = ''; S.synced = false; pings = []; S.slot = 0; S.race = null; mine = {}; for (const o of had) part(o, 'me'); if (bye) { room.presence({ bye: 1 }); setTimeout(() => { if (!S.role) room.close(); }, 200); } else room.close(); },
-    race(run) { if (S.role === 'host') startRace(run); else put({ ask: { n: Math.random(), run } }); },
+    race(run, items) { if (S.role === 'host') startRace(run, items); else put({ ask: { n: Math.random(), run, items: !!items } }); },
     finOf(slot, id) { const f = slot === S.slot ? mine.fin : S.others.get(slot)?.fin; return f && f.id === id ? f.ms : null; },
-    racing() { const r = S.race; return !!r && Date.now() < r.at + 240000 && r.slots.some(i => (i === S.slot || S.others.has(i)) && api.finOf(i, r.id) === null); }, // 还有人在比
+    racing() { const r = S.race; return !!r && Date.now() < r.at + 480000 && r.slots.some(i => (i === S.slot || S.others.has(i)) && api.finOf(i, r.id) === null); }, // 还有人在比
     lost: o => Date.now() - o.last > 2500,
     clock: () => (Date.now() + (S.role === 'guest' ? S.offset : 0)) / 1000,
     // 推算别人此刻的位置：上次的位置 + 速度 × 过去的时间，再把误差慢慢抹平，不会一跳一跳

@@ -4,7 +4,7 @@
 // - 用着中转时，后台继续试直连，一通就换过去。
 // - 两种内容分开发：presence（皮肤、比赛、成绩）必须送到；fast（位置、对时）走不重传的快速通道，丢一个就等下一个。
 function makeRtc() {
-  const PREFIX = 'xuefeng-xiaodui3-', TOPIC = 'xfxd-ski/v3/', links = new Map(), hs = [], fs = []; let peer = null, id = 'me', mine = {}, queued = false, lines = [], timers = [];
+  const PREFIX = 'xuefeng-xiaodui4-', TOPIC = 'xfxd-ski/v4/', links = new Map(), hs = [], fs = []; let peer = null, id = 'me', mine = {}, queued = false, lines = [], timers = [];
   const ICE = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }], sdpSemantics: 'unified-plan' } };
   const changed = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; for (const h of hs) h(); }, 0); };
   const link = (c, line = null) => ({ c, line, presence: {}, updatedAt: Date.now(), dirty: true, beat: 0, sent: 0, pend: null, ch: null, ok: false });
