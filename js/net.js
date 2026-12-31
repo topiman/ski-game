@@ -1,12 +1,12 @@
 // 最多 6 台设备一起滑。线路用 rtc.js（和「升级枪战」一样：先直连，不行走中转），这里管房间、别人的位置和比赛。
 // 每台设备只算自己的人，把位置发给房主，房主马上转发给其他客人。时间都换算成房主的钟。
 // 位置带着速度和时刻，收到的人推算出“他现在在哪”，所以画面上看不出网络的延迟。
-import { runById, groundY, rampY } from './world.js?v=3';
+import { runById, groundY, rampY } from './world.js?v=4';
 export const MAX = 6;
 const num = (v, a, b, d = 0) => typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d;
 const cleanLook = l => l && typeof l === 'object' ? { skin: num(l.skin, 0, 7) | 0, gear: l.gear === 'board' ? 'board' : 'ski', deck: num(l.deck, 0, 5) | 0 } : null;
 const cleanFin = f => f && typeof f === 'object' ? { id: num(f.id, 0, 1e9), ms: num(f.ms, -1, 1e7, -1) } : null;
-const cleanState = s => Array.isArray(s) && s.length >= 17 ? s.slice(0, 17).map(v => num(v, -1e5, 1e5)) : null;
+const cleanState = s => Array.isArray(s) && s.length >= 17 ? Array.from({ length: 23 }, (_, i) => num(s[i], -1e5, 1e5)) : null;
 const me = (() => { const n = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); try { const o = sessionStorage.getItem('xuefeng.gid') || n; sessionStorage.setItem('xuefeng.gid', o); return o; } catch { return n; } })(); // 刷新网页后还是同一个人
 export function makeNet(cb) {
   const room = window.Peer && window.makeRtc ? window.makeRtc() : null;
@@ -81,7 +81,7 @@ export function makeNet(cb) {
       if (on) { const g = groundY(x, z) + rampY(x, z); if (s[6]) y = Math.max(g, y - 4.9 * age * age); else if (Math.abs(g - y) < 3) y = g; }
       let m = o.sm; if (!m || m[11] !== s[11] || Math.hypot(m[0] - x, m[2] - z) > 14) return o.sm = [x, y, z, ...s.slice(3)];
       const k = 1 - Math.exp(-dt * 11), a = 1 - Math.exp(-dt * 16); m[0] += s[14] * dt; m[2] += s[16] * dt; m[0] += (x - m[0]) * k; m[2] += (z - m[2]) * k; m[1] += (y - m[1]) * (1 - Math.exp(-dt * 24)); m[3] += Math.atan2(Math.sin(s[3] - m[3]), Math.cos(s[3] - m[3])) * a; m[4] += (s[4] - m[4]) * a; m[5] += (s[5] - m[5]) * a;
-      for (const j of [7, 8]) m[j] = Math.abs(s[j] - m[j]) > 3 ? s[j] : m[j] + (s[j] - m[j]) * a; m[6] = s[6]; for (let j = 9; j < 17; j++) m[j] = s[j]; return m;
+      for (const j of [7, 8]) m[j] = Math.abs(s[j] - m[j]) > 3 ? s[j] : m[j] + (s[j] - m[j]) * a; m[6] = s[6]; for (let j = 9; j < s.length; j++) m[j] = s[j]; return m;
     }
   };
   return api;

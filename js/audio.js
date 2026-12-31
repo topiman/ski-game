@@ -11,5 +11,6 @@ export function ride(speed, slip, air) { if (!ac) return; const t = ac.currentTi
 function tone(f, t0, len, v = .2, type = 'sine', to = f) { if (!ac) return; const t = ac.currentTime + t0, o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + len); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(g).connect(out); o.start(t); o.stop(t + len + .02); }
 export const sfx = {
   star(n = 0) { const f = 880 * Math.pow(1.0595, Math.min(12, n) * 2); tone(f, 0, .12, .12, 'triangle'); tone(f * 1.5, .06, .16, .1, 'triangle'); }, jump() { tone(260, 0, .22, .14, 'sine', 620); }, land() { tone(150, 0, .16, .3, 'sine', 55); },
+  bump() { tone(190, 0, .13, .32, 'triangle', 80); tone(420, 0, .06, .12, 'square', 200); },
   crash() { tone(200, 0, .4, .25, 'sawtooth', 50); }, trick() { [660, 880, 1100, 1320].forEach((f, i) => tone(f, i * .06, .16, .11, 'triangle')); }, tick() { tone(520, 0, .16, .2, 'square'); }, go() { tone(1040, 0, .5, .2, 'square'); }, win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .13, .3, .17, 'triangle')); }, tap() { tone(700, 0, .05, .06); }
 };

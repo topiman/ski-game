@@ -1,13 +1,13 @@
-// 滑行：单板双板的手感、起跳、翻转、撞树。不依赖 three.js。
-import { clamp, groundY, grad, rampY, treeHit, runAt, trackYaw, lateral, centerX, smooth } from './world.js?v=3';
+// 滑行：单板双板的手感、起跳、翻转、撞树、和朋友相撞。不依赖 three.js。
+import { clamp, groundY, grad, rampY, treeHit, runAt, trackYaw, lateral, centerX, smooth } from './world.js?v=4';
 export const GEAR = {
   ski: { name: '双板', turn: 1.75, grip: 5.2, cd: .0058, tuck: .0036, jump: 4.6, spin: 4.6 },
   board: { name: '单板', turn: 2.1, grip: 3.6, cd: .0066, tuck: .0044, jump: 5.5, spin: 6.2 }
 };
 const G = 9.8, PULL = 13.2, TAU = Math.PI * 2;
 export const wrap = a => { a = (a + Math.PI) % TAU; return a < 0 ? a + Math.PI : a - Math.PI; };
-export function makePlayer(gear = 'ski') { return { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, gear, air: false, airT: 0, spin: 0, flip: 0, flipping: 0, lean: 0, crouch: 0, crash: 0, safe: 0, speed: 0, slip: 0, brake: 0, run: null, ev: [] }; }
-export function place(p, x, z, yaw = 0) { Object.assign(p, { x, z, y: groundY(x, z) + rampY(x, z), yaw, vx: 0, vy: 0, vz: 0, air: false, airT: 0, spin: 0, flip: 0, flipping: 0, lean: 0, crash: 0, safe: 1.5, speed: 0, slip: 0 }); }
+export function makePlayer(gear = 'ski') { return { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, gear, air: false, airT: 0, spin: 0, flip: 0, flipping: 0, lean: 0, crouch: 0, crash: 0, safe: 0, bump: 0, speed: 0, slip: 0, brake: 0, run: null, ev: [] }; }
+export function place(p, x, z, yaw = 0) { Object.assign(p, { x, z, y: groundY(x, z) + rampY(x, z), yaw, vx: 0, vy: 0, vz: 0, air: false, airT: 0, spin: 0, flip: 0, flipping: 0, lean: 0, crash: 0, safe: 1.5, bump: 0, speed: 0, slip: 0 }); }
 const surface = (x, z, y) => { const g = groundY(x, z), r = rampY(x, z); return r > 0 && r <= y - g + .55 ? g + r : g; };
 
 // input：steer -1（左）到 1（右），go、brake 为按住，jump 为这一刻按下
@@ -15,7 +15,7 @@ export function step(p, input, dt) {
   const n = Math.max(1, Math.ceil(dt * 120)); let jump = input.jump; for (let i = 0; i < n; i++) { sub(p, input, jump, dt / n); jump = false; }
 }
 function sub(p, inp, jump, dt) {
-  const g = GEAR[p.gear]; p.safe = Math.max(0, p.safe - dt);
+  const g = GEAR[p.gear]; p.safe = Math.max(0, p.safe - dt); p.bump = Math.max(0, p.bump - dt);
   if (p.crash > 0) {
     p.crash -= dt; const k = Math.exp(-2.4 * dt); p.vx *= k; p.vz *= k; p.x += p.vx * dt; p.z += p.vz * dt; p.y = groundY(p.x, p.z); p.speed = Math.hypot(p.vx, p.vz);
     if (p.crash <= 0) { p.crash = 0; p.safe = 1.6; p.vx = p.vz = 0; const r = runAt(p.x, p.z, 25); p.yaw = r ? trackYaw(r, p.z) : 0; if (r) { const u = lateral(r, p.x, p.z); if (Math.abs(u) > r.half - 1) p.x = centerX(r, p.z) + Math.sign(u) * (r.half - 2); } p.y = groundY(p.x, p.z); p.ev.push(['up']); }
@@ -33,7 +33,7 @@ function sub(p, inp, jump, dt) {
     p.yaw = wrap(p.yaw);
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), [gx, gz] = grad(p.x, p.z), q = 1 + gx * gx + gz * gz, ax = -PULL * gx / q, az = -PULL * gz / q;
     let vf = p.vx * fx + p.vz * fz, vl = p.vx * fz - p.vz * fx; const old = vl;
-    vf += (ax * fx + az * fz) * dt; vl += (ax * fz - az * fx) * .25 * dt; vl *= Math.exp(-g.grip * dt);
+    vf += (ax * fx + az * fz) * dt; vl += (ax * fz - az * fx) * .25 * dt; vl *= Math.exp(-(p.bump ? 1.2 : g.grip) * dt);
     vf = Math.sign(vf || 1) * Math.sqrt(vf * vf + .8 * Math.max(0, old * old - vl * vl)); // 走刃转弯，速度大多保留
     const powder = p.run || p.z > 985 || p.z < 60 ? 0 : 1, rd = p.run ? p.run.drag : 1;
     let drag = .42 + (inp.go ? g.tuck : g.cd) * rd * vf * vf + powder * (.9 + .012 * vf * vf) + (inp.brake ? 8 : 0) + Math.abs(p.lean) * .5;
@@ -67,6 +67,16 @@ function land(p, h) {
   p.ev.push(['land', { t, turns, flip: flipped }]);
 }
 function crash(p, why) { p.crash = 1.5; p.air = false; p.airT = 0; p.spin = 0; p.flip = 0; p.flipping = 0; p.y = groundY(p.x, p.z); p.ev.push(['crash', why]); }
+/* 和朋友相撞：每台设备只推自己的人。o 是朋友此刻的位置和速度，side（1 或 -1）决定完全重叠时往哪边让。
+   返回 null（没碰到），或 { hit, fall, dx, dz }；hit 表示正在靠近，dx、dz 是自己该改变的速度，朋友那边正好相反。 */
+export const BODY = 1, FALL = 9;
+export function touch(p, o, side = 1) {
+  if (Math.abs(p.y - o.y) > 1.6) return null; let nx = p.x - o.x, nz = p.z - o.z, d = Math.hypot(nx, nz); if (d >= BODY) return null; if (d < .05) { nx = side; nz = 0; d = 1; } const gap = BODY - Math.hypot(p.x - o.x, p.z - o.z); nx /= d; nz /= d;
+  p.x += nx * gap / 2; p.z += nz * gap / 2; bounds(p); if (!p.air) p.y = surface(p.x, p.z, p.y);
+  const vn = (p.vx - o.vx) * nx + (p.vz - o.vz) * nz; if (vn > -.4) return { hit: false }; const k = Math.max(2, -vn * .8);
+  return { hit: true, fall: -vn > FALL && p.z < 1000 && !p.air && !o.air, dx: nx * k, dz: nz * k };
+}
+export function shove(p, dx, dz, fall) { p.vx += dx; p.vz += dz; p.bump = .4; p.speed = Math.hypot(p.vx, p.vz); if (fall && !p.air) crash(p, 'bump'); }
 function bounds(p) { if (p.x < -522) { p.x = -522; p.vx = Math.max(0, p.vx); } if (p.x > 522) { p.x = 522; p.vx = Math.min(0, p.vx); } if (p.z < -20) { p.z = -20; p.vz = Math.max(0, p.vz); } if (p.z > 1140) { p.z = 1140; p.vz = Math.min(0, p.vz); } }
 
 // 自动驾驶：测试和主菜单背景用

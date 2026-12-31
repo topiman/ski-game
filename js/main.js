@@ -1,9 +1,9 @@
-import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js?v=3';
-import { makePlayer, place, step, pilot, GEAR, wrap } from './physics.js?v=3';
-import { build, makeSpray, makeTrail, textTexture } from './scene.js?v=3';
-import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js?v=3';
-import { makeNet, MAX } from './net.js?v=3';
-import * as snd from './audio.js?v=3';
+import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js?v=4';
+import { makePlayer, place, step, pilot, GEAR, wrap, touch, shove } from './physics.js?v=4';
+import { build, makeSpray, makeTrail, textTexture } from './scene.js?v=4';
+import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js?v=4';
+import { makeNet, MAX } from './net.js?v=4';
+import * as snd from './audio.js?v=4';
 const $ = id => document.getElementById(id), T = THREE, { sfx } = snd, UP = new T.Vector3(0, 1, 0);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('xuefeng.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('xuefeng.' + k, JSON.stringify(v)); } catch { } } };
 const saved = store.get('look', {}), look = { skin: clamp(saved.skin | 0, 0, SKINS.length - 1), gear: saved.gear === 'board' ? 'board' : 'ski', deck: clamp(saved.deck | 0, 0, DECKS.length - 1) }, best = store.get('best', {}); let starTotal = store.get('stars', 0) | 0; snd.setMuted(!!store.get('muted', false));
@@ -121,7 +121,7 @@ function input(dt) { jumpQ = Math.max(0, jumpQ - dt); const k = (any('ArrowRight
 /* 滑行中的事件 */
 function events() {
   for (const [t, a] of P.ev) {
-    if (t === 'air' && a !== 'drop') sfx.jump(); if (t === 'crash') { sfx.crash(); toast(a === 'tree' ? '撞树啦！' : '差一点就翻过来了'); spray.puff(P.x, P.y + .3, P.z, 0, 2, 0, 50, 2.2); trail.clear(); } if (t === 'wobble') { toast('没站稳'); sfx.land(); }
+    if (t === 'air' && a !== 'drop') sfx.jump(); if (t === 'crash') { sfx.crash(); if (a !== 'bump') toast(a === 'tree' ? '撞树啦！' : '差一点就翻过来了'); spray.puff(P.x, P.y + .3, P.z, 0, 2, 0, 50, 2.2); trail.clear(); } if (t === 'wobble') { toast('没站稳'); sfx.land(); }
     if (t === 'land' && a.t > .25) { sfx.land(); spray.puff(P.x, P.y, P.z, P.vx * .4, 1, P.vz * .4, 16, 1.4); const names = []; if (a.flip) names.push('后空翻'); if (a.turns) names.push(a.turns * 360 + ' 度转体'); if (!names.length && a.t > 1.5) names.push('大飞跃'); if (names.length) { const n = (a.flip ? 3 : 0) + a.turns * 2 + (a.t > 1.5 ? 1 : 0); addStars(n); toast(`${names.join(' + ')}！星星 +${n}`); sfx.trick(); } }
   } P.ev.length = 0;
 }
@@ -180,8 +180,16 @@ function frame(ms) {
   if (mode === 'menu') P.yaw = Math.PI;
   Object.assign(state, { x: P.x, y: P.y, z: P.z, yaw: P.yaw, lean: P.lean, crouch: P.crouch, air: P.air, spin: P.spin, flip: P.flip, crash: P.crash, sit: mounted, speed: mode === 'ski' && !freeze ? P.speed : 0, snap: snapPose }); snapPose = false;
   if (P.air) airN.lerp(UP, dt * 1.5).normalize(); else airN.copy(mounted ? UP : normal(P.x, P.y, P.z)); rider.pose(state, airN, dt);
-  if (net.S.role) { if (ms - sent > 28) { sent = ms; const f = v => Math.round(v * 100) / 100; net.state([f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake, ...(mode === 'ski' && !freeze ? [f(P.vx), f(P.vy), f(P.vz)] : [0, 0, 0])]); } for (const o of net.S.others.values()) drawFriend(o, dt, clock); }
+  if (net.S.role) { if (ms - sent > 28) { sent = ms; const f = v => Math.round(v * 100) / 100; net.state([f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake, ...(mode === 'ski' && !freeze ? [f(P.vx), f(P.vy), f(P.vz)] : [0, 0, 0]), ...hitOut, solid() ? 1 : 0]); } for (const o of net.S.others.values()) { drawFriend(o, dt, clock); bump(o, ms); } }
   spray.tick(dt); cam(dt, now); snd.ride(mode === 'ski' && !paused ? P.speed : mode === 'lift' ? 5 : 0, mode === 'ski' ? P.slip : 0, P.air || mode !== 'ski'); G.frame(clock, dt, P, gone, now); if (ms - hudT > 70 && mode !== 'menu') { hudT = ms; hud(now); }
+}
+/* 和朋友相撞。先发现的一方把“撞了谁、推多少”夹在位置里一起发出去，对方没发现时照着做，两边就不会一个撞飞一个没事 */
+let hitOut = [-1, 0, 0, 0, 0], hitN = Math.random() * 9e4 | 0; const solid = () => mode === 'ski' && !freeze && !editing && !P.safe && !P.crash;
+function bump(o, ms) {
+  const c = o.cur?.s, s = o.v?.s; if (!c || !s) return; const fresh = o.hitN !== undefined && c[18] !== o.hitN; o.hitN = c[18]; if (!solid() || net.lost(o)) return; let h = null;
+  if (fresh && c[17] === net.S.slot && ms - (o.hitAt || 0) > 1200) h = { dx: clamp(c[19], -20, 20), dz: clamp(c[20], -20, 20), fall: !!c[21] };
+  else if (s[22] && s[11] === 1) { const t = touch(P, { x: s[0], y: s[1], z: s[2], vx: s[14], vz: s[16], air: s[6] }, net.S.slot < o.slot ? 1 : -1); if (t?.hit && ms - (o.hitAt || 0) > 400) { h = t; const f = v => Math.round(v * 100) / 100; hitOut = [o.slot, hitN = (hitN + 1) % 9e4, f(-t.dx), f(-t.dz), t.fall ? 1 : 0]; sent = 0; } }
+  if (!h) return; o.hitAt = ms; shove(P, h.dx, h.dz, h.fall); window.__hits?.push([ms, o.slot, !!h.hit, h.dx, h.dz, !!h.fall]); if (h.fall) toast(`和${nameOf(o.slot)}撞翻了！`); else { sfx.bump(); spray.puff((P.x + s[0]) / 2, P.y + .4, (P.z + s[2]) / 2, P.vx * .5, 1.6, P.vz * .5, 16, 1.2); if (ms - (o.said || -1e9) > 4000) { o.said = ms; toast(`和${nameOf(o.slot)}撞了一下！`); } }
 }
 function drawFriend(o, dt, clock) {
   const v = o.v; if (!v) return; const s = v.s = net.sample(o, dt), R = v.rider, fn = v.n; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = v.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); const e = SEATS[o.slot]; x = c.x + e[0]; y = c.y + .42; z = c.z + e[1]; yaw = e[2]; }
