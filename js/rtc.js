@@ -5,7 +5,7 @@
 // - 两种内容分开发：presence（皮肤、比赛、成绩）必须送到；fast（位置、对时）走不重传的快速通道，丢一个就等下一个。
 function makeRtc() {
   const PREFIX = 'xuefeng-xiaodui4-', TOPIC = 'xfxd-ski/v4/', links = new Map(), hs = [], fs = []; let peer = null, id = 'me', mine = {}, queued = false, lines = [], timers = [];
-  const ICE = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }], sdpSemantics: 'unified-plan' } };
+  const ICE = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], sdpSemantics: 'unified-plan' } };
   const changed = () => { if (queued) return; queued = true; setTimeout(() => { queued = false; for (const h of hs) h(); }, 0); };
   const link = (c, line = null) => ({ c, line, presence: {}, updatedAt: Date.now(), dirty: true, beat: 0, sent: 0, pend: null, ch: null, ok: false });
   /* 必须送到的内容 */
@@ -19,7 +19,7 @@ function makeRtc() {
   }
   function drain(l) { const now = Date.now(); if (!l.pend || now - l.sent < l.line.gap || l.c.dataChannel.bufferedAmount > 8000) return; l.sent = now; const o = l.pend; l.pend = null; l.c.send({ f: o }); }
   function pour(line) { const now = Date.now(); if (!line.pend || now - (line.sent || 0) < line.gap || line.load > 8000) return; line.sent = now; const f = line.pend; line.pend = null; line.send(TOPIC + rtc.code + '/a', { all: { f } }); }
-  function take(l, d) { if (!d || typeof d !== 'object') return; l.updatedAt = Date.now(); if (d.p && typeof d.p === 'object') { l.presence = d.p; changed(); } if (d.f && typeof d.f === 'object') for (const f of fs) f(l.c.peer, d.f); }
+  function take(l, d) { if (!d || typeof d !== 'object') return; l.updatedAt = Date.now(); if (d.p && typeof d.p === 'object') { l.presence = d.p; changed(); } if (d.f && typeof d.f === 'object') for (const f of fs) f(l.c.peer, d.f, !!l.c.relay); }
   setInterval(() => { const now = Date.now(); for (const l of links.values()) { if (l.dirty || now - l.beat > 1000) flush(l); if (l.pend) drain(l); } if (rtc.role === 'host') for (const l of lines) pour(l); }, 12);
   setInterval(() => { if (rtc.role !== 'host') return; for (const [k, l] of links) if (l.c.relay && Date.now() - l.updatedAt > 12000) links.delete(k); changed(); }, 500); // 换回直连时“再见”可能丢，没声音的中转自己清掉
 
@@ -76,12 +76,12 @@ function makeRtc() {
         const t0 = Date.now(), alive = () => mineTimers === timers;
         const end = (e, line) => {
           if (done) return; done = true; clearInterval(tick); clearTimeout(limit); if (e) { if (alive()) rtc.close(); return no(e); } if (!alive()) return no({ type: 'network' });
-          for (const l of lines) if (l !== line) l.close(); lines = line ? [line] : []; if (line) { line.used = true; later(9000); } rtc.role = 'guest'; rtc.code = code; changed(); ok(to);
+          for (const l of lines) if (l !== line) l.close(); lines = line ? [line] : []; if (line) { line.used = true; later(5000); } rtc.role = 'guest'; rtc.code = code; changed(); ok(to);
         };
         const direct = () => { const line = lines[0]; if (done && line) { line.send(TOPIC + code + '/h', { f: my, bye: 1 }); setTimeout(() => line.close(), 300); lines = []; } end(null); };
         const attempt = want => start(want).then(p => { if (!alive()) { p.destroy(); return; } found = true; p.lastError = e => { if (e.type === 'peer-unavailable') missing = true; hello = true; }; wire(p.connect(to, { reliable: true, serialization: 'json' }), to, direct); }, () => { hello = true; });
         // 用着中转：过一阵换个编号重新试直连
-        const later = ms => { mineTimers.push(setTimeout(() => { if (!alive() || !links.get(to)?.c.relay || ++tries > 5) return; const p = peer; peer = null; p?.destroy(); attempt(my + 'r' + tries); later(9000 + tries * 6000); }, ms)); };
+        const later = ms => { mineTimers.push(setTimeout(() => { if (!alive() || !links.get(to)?.c.relay || ++tries > 8) return; const p = peer; peer = null; p?.destroy(); attempt(my + 'r' + tries); later(5000 + tries * 3000); }, ms)); };
         const why = () => ({ type: missing ? 'peer-unavailable' : found ? 'no-route' : 'network' }), limit = setTimeout(() => end(why()), 20000);
         lines = RELAYS.map(u => { const line = mqttLink(u, [TOPIC + code + '/g/' + my, TOPIC + code + '/a'], () => { }, m => {
           if (m.all && typeof m.all === 'object') { const l = links.get(to); if (!done || l?.line !== line) return; const f = m.all.f; if (f?.bs && typeof f.bs === 'object') { if (Object.hasOwn(f.bs, my)) f.b = f.bs[my]; delete f.bs; } take(l, m.all); return; }
@@ -95,7 +95,7 @@ function makeRtc() {
     close() { for (const t of timers) clearTimeout(t); timers = []; if (rtc.role === 'guest') for (const l of links.values()) if (l.c.relay) l.c.relay && l.line.send(TOPIC + rtc.code + '/h', { f: id, bye: 1 }); closeLines(); const p = peer; peer = null; rtc.role = null; rtc.code = ''; mine = {}; for (const l of links.values()) clearInterval(l.hello); links.clear(); id = 'me'; p?.destroy(); changed(); },
     // 实际走的是哪种线路：lan 同一个网络直连，net 外网直连，relay 中转
     async route() {
-      let worst = 'lan'; for (const l of links.values()) { if (!l.c.open) continue; if (l.c.relay) return 'relay'; try { const st = await l.c.peerConnection.getStats(); let pair = null; st.forEach(r => { if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected) && (!pair || (r.bytesSent || 0) > (pair.bytesSent || 0))) pair = r; }); if (!pair) continue; const a = st.get(pair.localCandidateId)?.candidateType, b = st.get(pair.remoteCandidateId)?.candidateType; if (a === 'relay' || b === 'relay') return 'relay'; if (!/host|prflx/.test(a) || !/host|prflx/.test(b)) worst = 'net'; } catch { } } return worst;
+      let worst = 'lan'; for (const l of links.values()) { if (!l.c.open) continue; if (l.c.relay) return 'relay'; try { const st = await l.c.peerConnection.getStats(); let pair = null; st.forEach(r => { if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected) && (!pair || (r.bytesSent || 0) > (pair.bytesSent || 0))) pair = r; }); if (!pair) continue; const a = st.get(pair.localCandidateId)?.candidateType, b = st.get(pair.remoteCandidateId)?.candidateType; if (a === 'relay' || b === 'relay') return 'relay'; const far = /^(?!10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.|100\.)\d+\.\d+\.\d+\.\d+$/.test(st.get(pair.remoteCandidateId)?.address || ''); if (!/host|prflx/.test(a) || !/host|prflx/.test(b) || far) worst = 'net'; /* prflx 也可能是外网地址 */ } catch { } } return worst;
     }
   };
   addEventListener('pagehide', e => { if (!e.persisted) rtc.close(); });

@@ -1,5 +1,5 @@
 // 滑行：单板双板的手感、起跳、翻转、撞树、和朋友相撞。不依赖 three.js。
-import { clamp, groundY, grad, rampY, treeHit, runAt, trackYaw, lateral, centerX, smooth, FINISH_Z, FOOT_Z } from './world.js?v=5';
+import { clamp, groundY, grad, rampY, treeHit, runAt, trackYaw, lateral, centerX, smooth, FINISH_Z, FOOT_Z } from './world.js?v=7';
 export const GEAR = {
   ski: { name: '双板', turn: 1.75, grip: 5.2, cd: .0058, tuck: .0036, jump: 4.6, spin: 4.6 },
   board: { name: '单板', turn: 2.1, grip: 3.6, cd: .0066, tuck: .0044, jump: 5.5, spin: 6.2 }

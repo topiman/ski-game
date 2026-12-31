@@ -1,7 +1,7 @@
 // 最多 6 台设备一起滑。线路用 rtc.js（和「升级枪战」一样：先直连，不行走中转），这里管房间、别人的位置和比赛。
 // 每台设备只算自己的人，把位置发给房主，房主马上转发给其他客人。时间都换算成房主的钟。
 // 位置带着速度和时刻，收到的人推算出“他现在在哪”，所以画面上看不出网络的延迟。
-import { runById, groundY, rampY } from './world.js?v=5';
+import { runById, groundY, rampY } from './world.js?v=7';
 export const MAX = 6;
 const num = (v, a, b, d = 0) => typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d;
 const cleanLook = l => l && typeof l === 'object' ? { skin: num(l.skin, 0, 7) | 0, gear: l.gear === 'board' ? 'board' : 'ski', deck: num(l.deck, 0, 5) | 0, helmet: num(l.helmet, 0, 5) | 0, goggle: num(l.goggle, 0, 5) | 0, glove: num(l.glove, 0, 5) | 0, coat: num(l.coat, 0, 5) | 0 } : null;
@@ -20,9 +20,10 @@ export function makeNet(cb) {
     if (!Array.isArray(a)) return false; const s = cleanState(a.slice(1)), now = clockMs(), t = Math.min(num(a[0], 0, 1e14), now + 40); if (!s || o.cur && t <= o.cur.t && t > o.cur.t - 5000) return false; o.last = Date.now(); o.cur = { t, s }; return true;
   }
   /* 快速通道：位置和对时 */
-  function fast(from, d) {
+  // 换了线路，旧线路量到的延迟马上作废
+  function fast(from, d, relay) {
     const now = Date.now(); if (typeof d.a === 'number') room.fast({ b: [d.a, now] }, from);
-    if (Array.isArray(d.b)) { const sent = num(d.b[0], 0, 1e14), rtt = now - sent; if (rtt < 0 || rtt > 5000) return; pings.push({ from, rtt, off: num(d.b[1], 0, 1e14) + rtt / 2 - now, at: now }); if (pings.length > 60) pings.shift(); const near = pings.filter(p => now - p.at < 12000), med = l => l.sort((x, y) => x - y)[l.length >> 1]; S.rtt = Math.max(...[...new Set(near.map(p => p.from))].map(f => med(near.filter(p => p.from === f).slice(-7).map(p => p.rtt))));
+    if (Array.isArray(d.b)) { const sent = num(d.b[0], 0, 1e14), rtt = now - sent; if (rtt < 0 || rtt > 5000) return; pings = pings.filter(p => p.from !== from || p.relay === relay); pings.push({ from, relay, rtt, off: num(d.b[1], 0, 1e14) + rtt / 2 - now, at: now }); if (pings.length > 60) pings.shift(); const open = room.peers().map(p => p.peer), near = pings.filter(p => now - p.at < 12000 && (p.from === from || open.includes(p.from))), med = l => l.sort((x, y) => x - y)[l.length >> 1]; S.rtt = Math.max(...[...new Set(near.map(p => p.from))].map(f => med(near.filter(p => p.from === f).slice(-7).map(p => p.rtt))));
       if (S.role === 'guest') { const best = near.reduce((x, y) => y.rtt < x.rtt ? y : x).off; if (!S.synced || Math.abs(best - S.offset) > 500) { S.offset = best; S.synced = true; guestHear(); } else S.offset += (best - S.offset) * .2; } }
     if (S.role === 'host' && d.g) { const o = [...S.others.values()].find(q => q.peer === from); if (o && push(o, d.g)) forward(o.slot, [Math.round(o.cur.t), ...o.cur.s]); }
     if (S.role === 'guest' && S.synced && d.s && typeof d.s === 'object') for (const o of S.others.values()) if (d.s[o.slot]) push(o, d.s[o.slot]);
@@ -56,9 +57,9 @@ export function makeNet(cb) {
   }
   function startRace(run, items) { if (api.racing()) return; const r = { id: Math.random() * 1e8 | 0, run, at: Date.now() + 4600, slots: [0, ...[...S.others.keys()].sort()], items: !!items }; S.race = r; put({ race: r }); cb.race(r); }
   if (room) room.onPeers(() => { if (S.role === 'host') hostHear(); else if (S.role === 'guest') guestHear(); });
-  if (room) room.onFast((from, d) => { if (S.role) fast(from, d); });
+  if (room) room.onFast((from, d, relay) => { if (S.role) fast(from, d, relay); });
   setInterval(() => { if (!S.role || !room) return; const now = Date.now(); if (S.role === 'guest') { const p = room.peers()[0]; if (p) lastSeen = Math.max(lastSeen, p.updatedAt); } if (now - pingAt > (pings.length < 12 ? 150 : 1000)) { pingAt = now; room.fast({ a: now }); } }, 50);
-  setInterval(() => { if (S.role && S.others.size) room.route().then(r => { S.route = r; }); }, 3000);
+  setInterval(() => { if (S.role && S.others.size) room.route().then(r => { S.route = r; }); }, 1000);
   setInterval(() => { // 客人掉线自动重连
     if (S.role !== 'guest' || trying) return; if (Date.now() - lastSeen <= 3500) return; if (!gone) gone = Date.now(); if (Date.now() - gone > 75000) { api.leave(); cb.closed('和房主断开了。'); return; }
     trying = true; const keep = { ...mine }, code = S.code; room.join(code).then(() => { pings = []; if (S.role === 'guest' && S.code === code) { room.presence({ ...keep, ...mine }); lastSeen = S.joined = Date.now(); } else if (!S.role) room.close(); }, () => { }).finally(() => { trying = false; });
