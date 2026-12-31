@@ -17,22 +17,23 @@ function resize() { W = innerWidth; Hh = innerHeight; renderer.setPixelRatio(dpr
 const P = makePlayer(look.gear), gone = new Map(); let rider = makeRider(look), trail = makeTrail(scene); scene.add(rider.root);
 let mode = 'menu', view = 'menu', run = null, timer = null, race = null, cabin = -1, combo = 0, comboT = 0, offT = 0, freeze = false, editing = false, toastT = 0, camYaw = 0, camPitch = .28, orbit = 0, orbitP = 0, camInit = true, snapPose = true; // mode：menu / ski / wait / lift
 const friend = { rider: null, trail: null, tag: null, s: null };
-const redress = () => { scene.remove(rider.root); rider = makeRider(look); scene.add(rider.root); P.gear = look.gear; snapPose = true; store.set('look', look); if (net.S.role) net.put({ look: { ...look } }); };
+const friendName = i => i === look.skin ? '朋友' : SKINS[i].name; // 两个人选了同一套皮肤时，不会分不清
+const redress = () => { scene.remove(rider.root); rider = makeRider(look); scene.add(rider.root); P.gear = look.gear; snapPose = true; store.set('look', look); if (net.S.role) net.put({ look: { ...look } }); if (net.S.other) setFriend(net.S.other.look); };
 const toast = (t, ms = 1700) => { $('toast').textContent = t; $('toast').classList.add('on'); toastT = performance.now() + ms; };
 const show = (...ids) => { for (const id of ['menu', 'net', 'runs', 'pause', 'end']) $(id).hidden = !ids.includes(id); view = ids[0] || 'play'; $('hud').hidden = mode === 'menu' || editing && view === 'menu'; if (view !== 'play') releaseAll(); };
 const fmt = ms => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0'); };
 
 /* 联机 */
 const net = makeNet({
-  join(l) { setFriend(l); toast(`${SKINS[l.skin].name}来了！`); sfx.win(); netUI(); }, look(l) { setFriend(l); },
+  join(l) { setFriend(l); toast(`${friendName(l.skin)}来了！`); sfx.win(); netUI(); }, look(l) { setFriend(l); },
   leave(why) { if (friend.rider) { scene.remove(friend.rider.root, friend.tag); friend.rider = null; friend.trail?.clear(); } if (why === 'left' && mode !== 'menu') toast('朋友离开了'); if (race && race.my !== null) finishRace(); netUI(); },
   race(r) { beginRace(r); }, full() { toast('这个房间已经有两个人了', 3000); netUI('这个房间已经有两个人了，请让朋友重新开一个。'); }, closed() { toast('和朋友断开了', 3000); netUI('房间已经关闭。'); }
 });
-function setFriend(l) { if (friend.rider) scene.remove(friend.rider.root, friend.tag); friend.rider = makeRider(l); friend.trail ||= makeTrail(scene); friend.tag = new T.Sprite(new T.SpriteMaterial({ map: textTexture(SKINS[l.skin].name, { bg: '#17324dd9', w: 256, h: 80, size: 46, r: 24 }), depthTest: false, sizeAttenuation: false, transparent: true })); friend.tag.scale.set(.13, .04, 1); friend.tag.renderOrder = 9; friend.rider.root.visible = friend.tag.visible = false; friend.snap = true; scene.add(friend.rider.root, friend.tag); }
+function setFriend(l) { if (friend.rider) scene.remove(friend.rider.root, friend.tag); friend.rider = makeRider(l); friend.trail ||= makeTrail(scene); friend.tag = new T.Sprite(new T.SpriteMaterial({ map: textTexture(friendName(l.skin), { bg: '#17324dd9', w: 256, h: 80, size: 46, r: 24 }), depthTest: false, sizeAttenuation: false, transparent: true })); friend.tag.scale.set(.13, .04, 1); friend.tag.renderOrder = 9; friend.rider.root.visible = friend.tag.visible = false; friend.snap = true; scene.add(friend.rider.root, friend.tag); }
 let busy = false;
 function netUI(msg) {
   const S = net.S, on = !!S.role; $('setup').hidden = on; $('invite').hidden = S.role !== 'host' || !!S.other; $('nstart').hidden = !on; $('nleave').textContent = on ? (S.role === 'host' ? '关闭房间' : '退出房间') : '返回'; for (const b of ['nopen', 'njoin']) $(b).disabled = busy || !net.ok; $('nleave').disabled = busy && !on;
-  $('netmsg').textContent = msg || (!net.ok ? '联机功能没有加载成功，请刷新网页再试。' : S.other ? `和${SKINS[S.other.look.skin].name}连上了。${net.relay ? '两台设备没能直连，正在走中转线路，可能慢一点。' : ''}在“选一条滑道”里可以一起比赛。` : S.role === 'host' ? '房间开好了。朋友用 iPad 相机扫二维码就能进来，也可以打开游戏输入房号。' : on ? '已经进房间，正在等朋友的画面…' : '一个人开房间，另一个人扫码或输入房号进来，不用登录。');
+  $('netmsg').textContent = msg || (!net.ok ? '联机功能没有加载成功，请刷新网页再试。' : S.other ? `和${friendName(S.other.look.skin)}连上了。${net.relay ? '两台设备没能直连，正在走中转线路，可能慢一点。' : ''}在“选一条滑道”里可以一起比赛。` : S.role === 'host' ? '房间开好了。朋友用 iPad 相机扫二维码就能进来，也可以打开游戏输入房号。' : on ? '已经进房间，正在等朋友的画面…' : '一个人开房间，另一个人扫码或输入房号进来，不用登录。');
   $('pnet').textContent = on ? `房间 ${S.code}` : '两个人一起滑';
 }
 async function openRoom() { if (busy) return; busy = true; netUI('正在开房间…'); try { const code = await net.host({ ...look }); $('code').textContent = code; const q = qrcode(0, 'M'); q.addData(location.href.split('#')[0].split('?')[0] + '#' + code); q.make(); const n = q.getModuleCount(), c = $('qr'), k = 6; c.width = c.height = (n + 4) * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#17324d'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 2) * k, (y + 2) * k, k, k); busy = false; netUI(); } catch { busy = false; netUI('现在连不上联机服务器，请检查网络再试。'); } }
@@ -58,7 +59,7 @@ function raceTick() {
   if (race.my !== null && !race.done && (theirs() !== null || !net.S.other)) finishRace();
 }
 const theirs = () => { const f = net.S.other?.fin; return race && f && f.id === race.id ? f.ms : null; };
-function finishRace() { if (!race || race.done) return; race.done = true; const o = theirs(), my = race.my, win = o === null || o < 0 || my <= o, tie = o === my, name = net.S.other ? SKINS[net.S.other.look.skin].name : '朋友'; const r = race.r; setTimeout(() => { if (!race || race.r !== r) return; $('end').querySelector('h2').textContent = tie ? '同时到达！' : win ? '你赢了！' : `${name}赢了！`; $('end').querySelector('p').textContent = `${r.name}，${o > 0 && !tie ? `只差 ${(Math.abs(o - my) / 1000).toFixed(2)} 秒` : o < 0 ? '朋友没有滑完' : '比赛结束'}`; const row = (n, ms, w) => { const d = document.createElement('div'); d.className = w ? 'w' : ''; d.append(Object.assign(document.createElement('span'), { textContent: n }), Object.assign(document.createElement('span'), { textContent: ms > 0 ? fmt(ms) : '未完成' })); return d; }; const a = row(`${SKINS[look.skin].name}（你）`, my, win), b = row(name, o ?? -1, !win); $('ranks').replaceChildren(...(win ? [a, b] : [b, a])); $('again').disabled = !net.S.other; lastRace = r.id; race = null; show('end'); }, 900); }
+function finishRace() { if (!race || race.done) return; race.done = true; const o = theirs(), my = race.my, win = o === null || o < 0 || my <= o, tie = o === my, name = net.S.other ? friendName(net.S.other.look.skin) : '朋友'; const r = race.r; setTimeout(() => { if (!race || race.r !== r) return; $('end').querySelector('h2').textContent = tie ? '同时到达！' : win ? '你赢了！' : `${name}赢了！`; $('end').querySelector('p').textContent = `${r.name}，${o > 0 && !tie ? `只差 ${(Math.abs(o - my) / 1000).toFixed(2)} 秒` : o < 0 ? '朋友没有滑完' : '比赛结束'}`; const row = (n, ms, w) => { const d = document.createElement('div'); d.className = w ? 'w' : ''; d.append(Object.assign(document.createElement('span'), { textContent: n }), Object.assign(document.createElement('span'), { textContent: ms > 0 ? fmt(ms) : '未完成' })); return d; }; const a = row(`${SKINS[look.skin].name}（你）`, my, win), b = row(name, o ?? -1, !win); $('ranks').replaceChildren(...(win ? [a, b] : [b, a])); $('again').disabled = !net.S.other; lastRace = r.id; race = null; show('end'); }, 900); }
 let lastRace = 'snake';
 function record(r, ms) { if (!best[r.id] || ms < best[r.id]) { best[r.id] = Math.round(ms); store.set('best', best); return true; } return false; }
 
@@ -176,6 +177,6 @@ function drawFriend(dt, clock) {
 document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (view === 'play' && mode === 'ski' && !net.S.role) $('bpause').click(); } last = performance.now(); });
 $('view').addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').hidden = false; $('load').lastElementChild.textContent = '画面断了，正在重新打开…'; setTimeout(() => location.reload(), 800); });
 
-thumbs(); home(); const code = location.hash.slice(1); if (/^\d{4}$/.test(code)) { history.replaceState(null, '', location.pathname + location.search); $('incode').value = code; netUI(); show('net'); joinRoom(code); }
+thumbs(); home(); const byLink = () => { const code = location.hash.slice(1); if (!/^\d{4}$/.test(code)) return; history.replaceState(null, '', location.pathname + location.search); if (net.S.role) net.leave(); home(); $('incode').value = code; netUI(); show('net'); joinRoom(code); }; byLink(); addEventListener('hashchange', byLink);
 if (new URLSearchParams(location.search).has('debug')) window.__ski = { P, net, G, RUNS, goRun, goTop, callLift, step: () => ({ mode, view, run: run?.id, timer: timer && performance.now() - timer.t, race, dpr, friend: friend.s }), info: () => renderer.info.render };
 $('load').hidden = true; requestAnimationFrame(t => { last = t; frame(t); });
