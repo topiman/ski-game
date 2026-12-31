@@ -1,12 +1,12 @@
-import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js?v=4';
-import { makePlayer, place, step, pilot, GEAR, wrap, touch, shove } from './physics.js?v=4';
-import { build, makeSpray, makeTrail, textTexture } from './scene.js?v=4';
-import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js?v=4';
-import { makeNet, MAX } from './net.js?v=4';
-import * as snd from './audio.js?v=4';
+import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js?v=5';
+import { makePlayer, place, step, pilot, GEAR, wrap, touch, shove } from './physics.js?v=5';
+import { build, makeSpray, makeTrail, textTexture } from './scene.js?v=5';
+import { SKINS, DECKS, WEAR, deckCanvas, makeRider } from './rider.js?v=5';
+import { makeNet, MAX } from './net.js?v=5';
+import * as snd from './audio.js?v=5';
 const $ = id => document.getElementById(id), T = THREE, { sfx } = snd, UP = new T.Vector3(0, 1, 0);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('xuefeng.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('xuefeng.' + k, JSON.stringify(v)); } catch { } } };
-const saved = store.get('look', {}), look = { skin: clamp(saved.skin | 0, 0, SKINS.length - 1), gear: saved.gear === 'board' ? 'board' : 'ski', deck: clamp(saved.deck | 0, 0, DECKS.length - 1) }, best = store.get('best', {}); let starTotal = store.get('stars', 0) | 0; snd.setMuted(!!store.get('muted', false));
+const saved = store.get('look', {}), look = { skin: clamp(saved.skin | 0, 0, SKINS.length - 1), gear: saved.gear === 'board' ? 'board' : 'ski', deck: clamp(saved.deck | 0, 0, DECKS.length - 1), ...Object.fromEntries(Object.keys(WEAR).map(k => [k, clamp(saved[k] | 0, 0, WEAR[k].length - 1)])) }, best = store.get('best', {}); let starTotal = store.get('stars', 0) | 0; snd.setMuted(!!store.get('muted', false));
 const G = build($('view')), { camera, scene, renderer } = G, spray = makeSpray(scene);
 
 /* 画面大小和流畅度：慢的设备自动降一点清晰度 */
@@ -82,16 +82,27 @@ function openRuns() {
 }
 
 /* 主页：换皮肤 */
+let tab = 'skin'; const SHOT = { skin: [[.55, 1.2, 2.75], [0, 1.1, 0]], helmet: [[.75, 1.75, 2.1], [0, 1.33, .06]], goggle: [[.35, 1.35, 1.75], [0, 1.25, .1]], glove: [[.75, 1.25, 1.5], [.35, .87, .3]], coat: [[.7, 1.1, 2.6], [0, .88, .1]] };
+const shoot = (() => { // 给穿戴好的人拍一张小照片
+  const s = new T.Scene(), cam = new T.PerspectiveCamera(26, 1, .1, 20), n = 336, px = new Uint8Array(n * n * 4); s.add(new T.HemisphereLight('#ffffff', '#b9cfe6', 2.6)); const l = new T.DirectionalLight('#fff4e0', 2.4); l.position.set(2, 3, 4); s.add(l); let rt = null;
+  return (l, view) => {
+    if (!rt) { rt = new T.WebGLRenderTarget(n, n, { samples: 4 }); rt.texture.colorSpace = T.SRGBColorSpace; } cam.position.set(...SHOT[view][0]); cam.lookAt(...SHOT[view][1]);
+    const r = makeRider(l); r.pose({ x: 0, y: 0, z: 0, yaw: .1, lean: 0, crouch: .1, spin: 0, flip: 0, crash: 0, speed: 0, snap: 1 }, UP, .01); s.add(r.root); renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(s, cam); renderer.readRenderTargetPixels(rt, 0, 0, n, n, px); s.remove(r.root); renderer.setRenderTarget(null); renderer.setClearColor(0, 1);
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = n; const im = g.createImageData(n, n); for (let y = 0; y < n; y++) im.data.set(px.subarray((n - 1 - y) * n * 4, (n - y) * n * 4), y * n * 4); g.putImageData(im, 0, 0); return c.toDataURL();
+  };
+})();
+function choice(src, name, pick) { const b = document.createElement('button'), img = new Image(); img.src = src; img.alt = ''; b.append(img, name); b.onclick = () => { pick(); redress(); menuUI(); sfx.tap(); }; return b; }
 function thumbs() {
-  const s = new T.Scene(), cam = new T.PerspectiveCamera(26, 1, .1, 20), size = 168; s.add(new T.HemisphereLight('#ffffff', '#b9cfe6', 2.6)); const l = new T.DirectionalLight('#fff4e0', 2.4); l.position.set(2, 3, 4); s.add(l); cam.position.set(.55, 1.2, 2.75); cam.lookAt(0, 1.1, 0); const rt = new T.WebGLRenderTarget(size * 2, size * 2, { samples: 4 }), px = new Uint8Array(size * size * 16); rt.texture.colorSpace = T.SRGBColorSpace;
-  $('skins').replaceChildren(...SKINS.map((k, i) => {
-    const r = makeRider({ skin: i, gear: 'ski', deck: 0 }); r.pose({ x: 0, y: 0, z: 0, yaw: .1, lean: 0, crouch: .1, spin: 0, flip: 0, crash: 0, speed: 0, snap: 1 }, UP, .01); s.add(r.root); renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(s, cam); renderer.readRenderTargetPixels(rt, 0, 0, size * 2, size * 2, px); s.remove(r.root);
-    const c = document.createElement('canvas'), n = c.width = c.height = size * 2, g = c.getContext('2d'), im = g.createImageData(n, n); for (let y = 0; y < n; y++) im.data.set(px.subarray((n - 1 - y) * n * 4, (n - y) * n * 4), y * n * 4); g.putImageData(im, 0, 0);
-    const b = document.createElement('button'), img = new Image(); img.src = c.toDataURL(); img.alt = ''; b.append(img, k.name); b.onclick = () => { look.skin = i; redress(); menuUI(); sfx.tap(); }; return b;
-  })); renderer.setRenderTarget(null); renderer.setClearColor(0, 1); rt.dispose();
+  $('skins').replaceChildren(...SKINS.map((k, i) => choice(shoot({ skin: i, gear: 'ski', deck: 0 }, 'skin'), k.name, () => { look.skin = i; })));
   $('decks').replaceChildren(...DECKS.map((d, i) => { const b = document.createElement('button'); b.setAttribute('aria-label', d.name); b.append(deckCanvas(d, 40, 160)); b.onclick = () => { look.deck = i; redress(); menuUI(); sfx.tap(); }; return b; }));
 }
-function menuUI() { [...$('skins').children].forEach((b, i) => b.classList.toggle('on', i === look.skin)); [...$('decks').children].forEach((b, i) => b.classList.toggle('on', i === look.deck)); for (const b of $('gear').children) b.classList.toggle('on', b.dataset.v === look.gear); $('geartip').textContent = look.gear === 'ski' ? '更快、更稳，适合比速度' : '转弯更灵、跳得更高，适合做动作'; $('homefoot').hidden = editing; $('editfoot').hidden = !editing; }
+function menuUI() {
+  for (const b of $('tabs').children) { const on = b.dataset.v === tab; b.classList.toggle('on', on); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', on); } $('skins').hidden = tab !== 'skin'; $('decks').hidden = tab !== 'deck'; const w = WEAR[tab], sig = tab + look.skin; $('wear').hidden = !w;
+  if (w && $('wear').dataset.sig !== sig) { $('wear').dataset.sig = sig; $('wear').replaceChildren(...w.map((name, i) => choice(shoot({ skin: look.skin, gear: 'ski', deck: 0, [tab]: i }, tab), name, () => { look[tab] = i; }))); }
+  if (w) [...$('wear').children].forEach((b, i) => b.classList.toggle('on', i === look[tab])); [...$('skins').children].forEach((b, i) => b.classList.toggle('on', i === look.skin)); [...$('decks').children].forEach((b, i) => b.classList.toggle('on', i === look.deck)); for (const b of $('gear').children) b.classList.toggle('on', b.dataset.v === look.gear);
+  $('geartip').textContent = look.gear === 'ski' ? '更快、更稳，适合比速度' : '转弯更灵、跳得更高，适合做动作'; $('homefoot').hidden = editing; $('editfoot').hidden = !editing;
+}
+for (const b of $('tabs').children) b.onclick = () => { tab = b.dataset.v; menuUI(); $('menu').scrollTop = 0; sfx.tap(); };
 function home() { mode = 'menu'; editing = false; quitRace(); reset(); const r = runById('park'); place(P, centerX(r, 40) - 22, 44, Math.PI); menuUI(); show('menu'); }
 for (const b of $('gear').children) b.onclick = () => { look.gear = b.dataset.v; redress(); menuUI(); sfx.tap(); };
 $('solo').onclick = () => { openRuns(); }; $('duo').onclick = () => { netUI(); show('net'); }; $('editok').onclick = () => { editing = false; camInit = true; show(); };
@@ -139,7 +150,7 @@ function timing(dt, z0) {
 const cp = new T.Vector3(), ct = new T.Vector3(), look3 = new T.Vector3(); let fov = 60;
 function cam(dt, t) {
   let shift = 0, want = 60; const port = W / Hh < 1;
-  if (view === 'menu' || mode === 'menu') { const a = P.yaw + .42 + orbit + Math.sin(t * .25) * .12, d = port ? 4.6 : 4.1; cp.set(P.x + Math.sin(a) * d, P.y + 1.35 + orbitP, P.z + Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + .4); ct.set(P.x, P.y + (port ? .1 : .82), P.z); want = 44; shift = view === 'menu' && !port ? .22 : 0; camera.position.copy(cp); look3.copy(ct); }
+  if (view === 'menu' || mode === 'menu') { const a = P.yaw + .42 + orbit + Math.sin(t * .25) * .12, near = view === 'menu' && WEAR[tab] ? tab === 'coat' || tab === 'glove' ? .8 : .62 : 1, d = (port ? 4.6 : 4.1) * near; cp.set(P.x + Math.sin(a) * d, P.y + 1.35 + orbitP, P.z + Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + .4); ct.set(P.x, P.y + (port ? near < .7 ? .75 : near < 1 ? .35 : .1 : near < .7 ? 1.1 : .82), P.z); want = 44; shift = view === 'menu' && !port ? .22 : 0; camera.position.copy(cp); look3.copy(ct); }
   else if (mode === 'lift' || mode === 'wait') { const c = cabinPos(cabin, net.clock()), on = mode === 'lift', a = on ? 1.98 + orbit : -1.9 + orbit, d = on ? 8.5 : 6.5, b = on ? c : { x: P.x, y: P.y, z: P.z }; ct.set(b.x, b.y + 1.5, b.z); cp.set(b.x + Math.sin(a) * d, b.y + 3 + orbitP * 6, b.z - Math.cos(a) * d); cp.y = Math.max(cp.y, groundY(cp.x, cp.z) + 1); camera.position.lerp(cp, camInit ? 1 : 1 - Math.exp(-dt * 7)); if (on && !camInit) camera.position.z += cabinV; look3.copy(ct); }
   else {
     const sp = P.speed, dir = sp > 2 && !P.crash ? Math.atan2(P.vx, P.vz) : P.yaw, to = P.air ? dir : dir + wrap(P.yaw - dir) * .35; if (camInit) camYaw = P.yaw; camYaw += wrap(to - camYaw) * (1 - Math.exp(-dt * (P.crash ? 1 : 4.2))); if (camId === null) { orbit *= Math.exp(-dt * 2.5); orbitP *= Math.exp(-dt * 2.5); }

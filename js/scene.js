@@ -1,5 +1,5 @@
 // 画面：雪地、树、滑道标志、小坡、缆车、天空、雪粒和滑痕
-import { RUNS, RAMPS, TREES, STARS, H, PISTE, X0, Z0, CELL, NX, NZ, TOWERS, LIFT, TOP_Y, BASE_Z, baseY, centerX, slopeX, trackYaw, groundY, lateral, cabinPos, cableY, clamp, lerp, smooth, noise, rng, rampCurve } from './world.js?v=4';
+import { RUNS, RAMPS, TREES, STARS, H, PISTE, X0, Z0, CELL, NX, NZ, TOWERS, LIFT, TOP_Y, BASE_Z, baseY, centerX, slopeX, trackYaw, groundY, lateral, cabinPos, cableY, clamp, lerp, smooth, noise, rng, rampCurve } from './world.js?v=5';
 const near = []; // 近处用细的，远处换成简单的
 const T = THREE, col = c => new T.Color(c), HAZE = '#cfe4f5';
 

@@ -1,10 +1,10 @@
 // 最多 6 台设备一起滑。线路用 rtc.js（和「升级枪战」一样：先直连，不行走中转），这里管房间、别人的位置和比赛。
 // 每台设备只算自己的人，把位置发给房主，房主马上转发给其他客人。时间都换算成房主的钟。
 // 位置带着速度和时刻，收到的人推算出“他现在在哪”，所以画面上看不出网络的延迟。
-import { runById, groundY, rampY } from './world.js?v=4';
+import { runById, groundY, rampY } from './world.js?v=5';
 export const MAX = 6;
 const num = (v, a, b, d = 0) => typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d;
-const cleanLook = l => l && typeof l === 'object' ? { skin: num(l.skin, 0, 7) | 0, gear: l.gear === 'board' ? 'board' : 'ski', deck: num(l.deck, 0, 5) | 0 } : null;
+const cleanLook = l => l && typeof l === 'object' ? { skin: num(l.skin, 0, 7) | 0, gear: l.gear === 'board' ? 'board' : 'ski', deck: num(l.deck, 0, 5) | 0, helmet: num(l.helmet, 0, 5) | 0, goggle: num(l.goggle, 0, 5) | 0, glove: num(l.glove, 0, 5) | 0, coat: num(l.coat, 0, 5) | 0 } : null;
 const cleanFin = f => f && typeof f === 'object' ? { id: num(f.id, 0, 1e9), ms: num(f.ms, -1, 1e7, -1) } : null;
 const cleanState = s => Array.isArray(s) && s.length >= 17 ? Array.from({ length: 23 }, (_, i) => num(s[i], -1e5, 1e5)) : null;
 const me = (() => { const n = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); try { const o = sessionStorage.getItem('xuefeng.gid') || n; sessionStorage.setItem('xuefeng.gid', o); return o; } catch { return n; } })(); // 刷新网页后还是同一个人

@@ -31,7 +31,7 @@
 ## 代码
 
 - `js/world.js` 滑道、地形、小坡、树、缆车的位置；`js/physics.js` 滑行手感。两个都不依赖 three.js
-- `js/scene.js` 画面，`js/rider.js` 人物和皮肤，`js/main.js` 界面、操作和主循环
+- `js/scene.js` 画面，`js/rider.js` 人物、皮肤和穿戴（头盔、眼镜、手套、衣服，每类 5 款加自带），`js/main.js` 界面、操作和主循环
 - 本地运行：`python3 -m http.server 8791`，打开 http://localhost:8791 。网址加 `?debug` 会露出 `window.__ski`
 - 改了 js 或 css 以后，把所有 `?v=` 加一（测试会检查是否一致），免得浏览器混用新旧文件
 - 测试：`npm test`，自动驾驶用双板和单板把每条滑道滑一遍

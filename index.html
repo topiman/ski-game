@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="description" content="网页版 3D 滑雪游戏，单板双板都能滑，最多 6 台 iPad 可以一起玩。">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="雪峰小队"><meta name="theme-color" content="#4a94dc">
-<link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=4">
+<link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css?v=5">
 </head><body>
 <canvas id="view" aria-label="游戏画面"></canvas><div id="pad"></div>
 <div id="hud" hidden>
@@ -21,9 +21,9 @@
 
 <main id="menu" class="side" hidden>
   <h1>雪峰小队</h1>
-  <h3>谁来滑</h3><div id="skins"></div>
-  <h3>装备</h3><div class="seg" id="gear"><button data-v="ski">双板</button><button data-v="board">单板</button></div><p class="tip" id="geartip"></p>
-  <h3>板面图案</h3><div id="decks"></div>
+  <div class="seg" id="tabs" role="tablist" aria-label="换什么"><button data-v="skin">人物</button><button data-v="helmet">头盔</button><button data-v="goggle">眼镜</button><button data-v="glove">手套</button><button data-v="coat">衣服</button><button data-v="deck">板面</button></div>
+  <div id="skins" class="pick"></div><div id="wear" class="pick" hidden></div><div id="decks" hidden></div>
+  <h3>滑雪板</h3><div class="seg" id="gear"><button data-v="ski">双板</button><button data-v="board">单板</button></div><p class="tip" id="geartip"></p>
   <div class="foot" id="homefoot"><button class="go" id="solo">开始滑雪</button><button class="sub" id="duo">和朋友一起滑</button></div>
   <div class="foot" id="editfoot" hidden><button class="go" id="editok">换好了</button></div>
 </main>
@@ -39,6 +39,6 @@
   <button class="go" id="resume">继续滑</button><button class="sub" id="pruns">换一条滑道</button><button class="sub" id="plook">换皮肤和装备</button><button class="sub" id="pnet">和朋友一起滑</button><button class="sub" id="psound"></button><button class="sub" id="pfull">全屏</button><button class="sub" id="pquit">回到主页</button></div></div>
 <div id="end" class="ov" hidden><div class="card"><h2></h2><p></p><div id="ranks"></div><button class="go" id="again">再比一次</button><div class="two"><button class="sub" id="endruns">换一条滑道</button><button class="sub" id="endlift">坐缆车回山顶</button></div></div></div>
 <div id="load"><b>雪峰小队</b><span>正在堆雪山…</span></div>
-<script src="lib/three.min.js?v=4"></script><script src="lib/peerjs.min.js?v=4"></script><script src="lib/qrcode.js?v=4"></script><script src="js/relay.js?v=4"></script><script src="js/rtc.js?v=4"></script>
-<script type="module" src="js/main.js?v=4"></script>
+<script src="lib/three.min.js?v=5"></script><script src="lib/peerjs.min.js?v=5"></script><script src="lib/qrcode.js?v=5"></script><script src="js/relay.js?v=5"></script><script src="js/rtc.js?v=5"></script>
+<script type="module" src="js/main.js?v=5"></script>
 </body></html>
