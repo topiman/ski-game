@@ -40,7 +40,7 @@ function sub(p, inp, jump, dt) {
     vf = vf > 0 ? Math.max(0, vf - drag * dt) : Math.min(0, vf + (drag + 6) * dt);
     if (p.boost && vf < BOOST) vf = Math.min(BOOST, vf + 20 * dt);
     if (inp.go && vf < 7) vf += 5 * dt; // 平地上蹬一蹬
-    else if (!inp.brake && vf < 2.2 && p.z > 45 && p.z < FINISH_Z + 40) vf += 2.6 * dt; // 坡上不会卡住
+    else if (!inp.brake && vf < 2.2 && p.z > 45 && p.z < FINISH_Z + 40) vf += (powder ? 6 : 2.6) * dt; // 坡上和野雪里都不会卡住
     p.vx = vf * fx + vl * fz; p.vz = vf * fz - vl * fx; p.slip = Math.abs(old) + (inp.brake ? Math.abs(vf) * .5 : 0);
     const hasRamp = rampY(p.x, p.z) > 0; p.x += p.vx * dt; p.z += p.vz * dt; bounds(p);
     const h = surface(p.x, p.z, p.y), drop = p.y + p.vy * dt - 12 * dt * dt - h;
