@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>雪峰小队</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="description" content="网页版 3D 滑雪游戏，单板双板都能滑，两台 iPad 可以一起玩。">
+<meta name="description" content="网页版 3D 滑雪游戏，单板双板都能滑，最多 6 台 iPad 可以一起玩。">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="雪峰小队"><meta name="theme-color" content="#4a94dc">
 <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="style.css">
 </head><body>
@@ -24,19 +24,20 @@
   <h3>谁来滑</h3><div id="skins"></div>
   <h3>装备</h3><div class="seg" id="gear"><button data-v="ski">双板</button><button data-v="board">单板</button></div><p class="tip" id="geartip"></p>
   <h3>板面图案</h3><div id="decks"></div>
-  <div class="foot" id="homefoot"><button class="go" id="solo">开始滑雪</button><button class="sub" id="duo">两个人一起滑</button></div>
+  <div class="foot" id="homefoot"><button class="go" id="solo">开始滑雪</button><button class="sub" id="duo">和朋友一起滑</button></div>
   <div class="foot" id="editfoot" hidden><button class="go" id="editok">换好了</button></div>
 </main>
 <div id="net" class="ov" hidden><div class="card">
-  <h2>两个人一起滑</h2><p id="netmsg" role="status"></p>
+  <h2>和朋友一起滑</h2><p id="netmsg" role="status"></p>
   <div id="invite" hidden><div><small>房号</small><b id="code"></b></div><canvas id="qr" width="10" height="10" role="img" aria-label="进房间的二维码"></canvas></div>
+  <div id="crew" hidden></div>
   <div id="setup"><button class="go" id="nopen">开房间</button><label for="incode">朋友已经开了房间？输入房号</label><div class="row"><input id="incode" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4 位数字"><button class="sub" id="njoin">加入</button></div></div>
   <button class="go" id="nstart" hidden>去滑雪</button><button class="sub" id="nleave">返回</button>
 </div></div>
 <div id="runs" class="ov" hidden><div class="card wide"><h2>选一条滑道</h2><p id="runtip"></p><div id="runlist"></div><button class="sub" id="runclose">先不选，自己逛逛</button></div></div>
 <div id="pause" class="ov" hidden><div class="card"><h2>休息一下</h2><p id="ptip"></p>
-  <button class="go" id="resume">继续滑</button><button class="sub" id="pruns">换一条滑道</button><button class="sub" id="plook">换皮肤和装备</button><button class="sub" id="pnet">两个人一起滑</button><button class="sub" id="psound"></button><button class="sub" id="pfull">全屏</button><button class="sub" id="pquit">回到主页</button></div></div>
-<div id="end" class="ov" hidden><div class="card"><h2></h2><p></p><div id="ranks"></div><button class="go" id="again">再比一次</button><button class="sub" id="endruns">换一条滑道</button><button class="sub" id="endlift">坐缆车回山顶</button></div></div>
+  <button class="go" id="resume">继续滑</button><button class="sub" id="pruns">换一条滑道</button><button class="sub" id="plook">换皮肤和装备</button><button class="sub" id="pnet">和朋友一起滑</button><button class="sub" id="psound"></button><button class="sub" id="pfull">全屏</button><button class="sub" id="pquit">回到主页</button></div></div>
+<div id="end" class="ov" hidden><div class="card"><h2></h2><p></p><div id="ranks"></div><button class="go" id="again">再比一次</button><div class="two"><button class="sub" id="endruns">换一条滑道</button><button class="sub" id="endlift">坐缆车回山顶</button></div></div></div>
 <div id="load"><b>雪峰小队</b><span>正在堆雪山…</span></div>
 <script src="lib/three.min.js"></script><script src="lib/peerjs.min.js"></script><script src="lib/qrcode.js"></script><script src="js/relay.js"></script><script src="js/rtc.js"></script>
 <script type="module" src="js/main.js"></script>

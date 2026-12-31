@@ -2,7 +2,7 @@ import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, t
 import { makePlayer, place, step, pilot, GEAR, wrap } from './physics.js';
 import { build, makeSpray, makeTrail, textTexture } from './scene.js';
 import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js';
-import { makeNet } from './net.js';
+import { makeNet, MAX } from './net.js';
 import * as snd from './audio.js';
 const $ = id => document.getElementById(id), T = THREE, { sfx } = snd, UP = new T.Vector3(0, 1, 0);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('xuefeng.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('xuefeng.' + k, JSON.stringify(v)); } catch { } } };
@@ -16,60 +16,68 @@ function resize() { W = innerWidth; Hh = innerHeight; renderer.setPixelRatio(dpr
 /* 人 */
 const P = makePlayer(look.gear), gone = new Map(); let rider = makeRider(look), trail = makeTrail(scene); scene.add(rider.root);
 let mode = 'menu', view = 'menu', run = null, timer = null, race = null, cabin = -1, combo = 0, comboT = 0, offT = 0, freeze = false, editing = false, toastT = 0, camYaw = 0, camPitch = .28, orbit = 0, orbitP = 0, camInit = true, snapPose = true; // mode：menu / ski / wait / lift
-const friend = { rider: null, trail: null, tag: null, s: null };
-const friendName = i => i === look.skin ? '朋友' : SKINS[i].name; // 两个人选了同一套皮肤时，不会分不清
-const redress = () => { scene.remove(rider.root); rider = makeRider(look); scene.add(rider.root); P.gear = look.gear; snapPose = true; store.set('look', look); if (net.S.role) net.put({ look: { ...look } }); if (net.S.other) setFriend(net.S.other.look); };
+const TINT = ['#c2371b', '#1f6fd0', '#1d8348', '#8e44c9', '#b0336f', '#7a5a10'], trails = [];
+// 同一个房间里皮肤一样的人，按编号加上 1号、2号，每台设备看到的名字都一样
+const nameOf = slot => { const all = [[net.S.slot, look.skin], ...[...net.S.others.values()].map(o => [o.slot, o.look.skin])].sort((a, b) => a[0] - b[0]), mine = all.find(a => a[0] === slot); if (!mine) return '朋友'; const same = all.filter(a => a[1] === mine[1]); return SKINS[mine[1]].name + (same.length > 1 ? same.indexOf(mine) + 1 + '号' : ''); };
+const redress = () => { scene.remove(rider.root); rider = makeRider(look); scene.add(rider.root); P.gear = look.gear; snapPose = true; store.set('look', look); if (net.S.role) net.put({ look: { ...look } }); retag(); };
 const toast = (t, ms = 1700) => { $('toast').textContent = t; $('toast').classList.add('on'); toastT = performance.now() + ms; };
 const show = (...ids) => { for (const id of ['menu', 'net', 'runs', 'pause', 'end']) $(id).hidden = !ids.includes(id); view = ids[0] || 'play'; $('hud').hidden = mode === 'menu' || editing && view === 'menu'; if (view !== 'play') releaseAll(); };
 const fmt = ms => { const s = ms / 1000, m = Math.floor(s / 60); return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0'); };
 
 /* 联机 */
 const net = makeNet({
-  join(l) { setFriend(l); toast(`${friendName(l.skin)}来了！`); sfx.win(); netUI(); }, look(l) { setFriend(l); },
-  leave(why) { if (friend.rider) { scene.remove(friend.rider.root, friend.tag); friend.rider = null; friend.trail?.clear(); } if (why === 'left' && mode !== 'menu') toast('朋友离开了'); if (race && race.my !== null) finishRace(); netUI(); },
-  race(r) { beginRace(r); }, full() { toast('这个房间已经有两个人了', 3000); netUI('这个房间已经有两个人了，请让朋友重新开一个。'); }, closed() { toast('和朋友断开了', 3000); netUI('房间已经关闭。'); }
+  join(o) { dressUp(o); retag(); toast(`${nameOf(o.slot)}来了！`); sfx.win(); netUI(); }, look(o) { dressUp(o); retag(); }, change() { netUI(); },
+  leave(o, why) { if (o.v) scene.remove(o.v.rider.root, o.v.tag); trails[o.slot]?.clear(); if (why === 'left') toast(`${SKINS[o.look.skin].name}离开了`); retag(); netUI(); },
+  race(r) { beginRace(r); }, full() { toast('这个房间已经满了', 3000); netUI(`这个房间已经有 ${MAX} 个人了，请让朋友重新开一个。`); }, closed(why) { toast(why, 3000); netUI(why); }
 });
-function setFriend(l) { if (friend.rider) scene.remove(friend.rider.root, friend.tag); friend.rider = makeRider(l); friend.trail ||= makeTrail(scene); friend.tag = new T.Sprite(new T.SpriteMaterial({ map: textTexture(friendName(l.skin), { bg: '#17324dd9', w: 256, h: 80, size: 46, r: 24 }), depthTest: false, sizeAttenuation: false, transparent: true })); friend.tag.scale.set(.13, .04, 1); friend.tag.renderOrder = 9; friend.rider.root.visible = friend.tag.visible = false; friend.snap = true; scene.add(friend.rider.root, friend.tag); }
+function dressUp(o) { if (o.v) scene.remove(o.v.rider.root, o.v.tag); trails[o.slot] ||= makeTrail(scene); o.v = { rider: makeRider(o.look), tag: new T.Sprite(new T.SpriteMaterial({ depthTest: false, sizeAttenuation: false, transparent: true })), label: '', snap: true, n: new T.Vector3(0, 1, 0), s: o.v?.s || null }; o.v.tag.scale.set(.13, .04, 1); o.v.tag.renderOrder = 9; o.v.rider.root.visible = o.v.tag.visible = false; scene.add(o.v.rider.root, o.v.tag); }
+function retag() { for (const o of net.S.others.values()) { const n = nameOf(o.slot), v = o.v; if (!v || v.label === n) continue; v.label = n; v.tag.material.map?.dispose(); v.tag.material.map = textTexture(n, { bg: TINT[o.slot], w: 256, h: 80, size: 44, r: 24 }); v.tag.material.needsUpdate = true; } }
 let busy = false;
 function netUI(msg) {
-  const S = net.S, on = !!S.role; $('setup').hidden = on; $('invite').hidden = S.role !== 'host' || !!S.other; $('nstart').hidden = !on; $('nleave').textContent = on ? (S.role === 'host' ? '关闭房间' : '退出房间') : '返回'; for (const b of ['nopen', 'njoin']) $(b).disabled = busy || !net.ok; $('nleave').disabled = busy && !on;
-  $('netmsg').textContent = msg || (!net.ok ? '联机功能没有加载成功，请刷新网页再试。' : S.other ? `和${friendName(S.other.look.skin)}连上了。${net.relay ? '两台设备没能直连，正在走中转线路，可能慢一点。' : ''}在“选一条滑道”里可以一起比赛。` : S.role === 'host' ? '房间开好了。朋友用 iPad 相机扫二维码就能进来，也可以打开游戏输入房号。' : on ? '已经进房间，正在等朋友的画面…' : '一个人开房间，另一个人扫码或输入房号进来，不用登录。');
-  $('pnet').textContent = on ? `房间 ${S.code}` : '两个人一起滑';
+  const S = net.S, on = !!S.role; $('setup').hidden = on; $('invite').hidden = !on || net.count >= MAX; $('nstart').hidden = !on; $('nleave').textContent = on ? (S.role === 'host' ? '关闭房间' : '退出房间') : '返回'; for (const b of ['nopen', 'njoin']) $(b).disabled = busy || !net.ok; $('nleave').disabled = busy && !on;
+  if (on) drawInvite(S.code); $('crew').hidden = !on; $('crew').replaceChildren(...(on ? [S.slot, ...S.others.keys()].sort() : []).map(i => { const d = document.createElement('span'); d.textContent = nameOf(i) + (i === S.slot ? '（你）' : ''); d.style.background = TINT[i]; return d; }));
+  $('netmsg').textContent = msg || (!net.ok ? '联机功能没有加载成功，请刷新网页再试。' : S.others.size ? `已经来了 ${net.count} 个人${net.count < MAX ? `，还能再来 ${MAX - net.count} 个` : '，房间满了'}。${net.relay ? '有设备没能直连，正在走中转线路，可能慢一点。' : ''}在“选一条滑道”里可以一起比赛。` : S.role === 'host' ? '房间开好了。朋友用 iPad 相机扫二维码就能进来，也可以打开游戏输入房号。' : on ? '已经进房间，正在等房主的画面…' : `一个人开房间，其他人扫码或输入房号进来，最多 ${MAX} 个人，不用登录。`);
+  $('pnet').textContent = on ? `房间 ${S.code}` : '和朋友一起滑';
 }
-async function openRoom() { if (busy) return; busy = true; netUI('正在开房间…'); try { const code = await net.host({ ...look }); $('code').textContent = code; const q = qrcode(0, 'M'); q.addData(location.href.split('#')[0].split('?')[0] + '#' + code); q.make(); const n = q.getModuleCount(), c = $('qr'), k = 6; c.width = c.height = (n + 4) * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#17324d'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 2) * k, (y + 2) * k, k, k); busy = false; netUI(); } catch { busy = false; netUI('现在连不上联机服务器，请检查网络再试。'); } }
+let drawn = ''; function drawInvite(code) { if (drawn === code) return; drawn = code; $('code').textContent = code; const q = qrcode(0, 'M'); q.addData(location.href.split('#')[0].split('?')[0] + '#' + code); q.make(); const n = q.getModuleCount(), c = $('qr'), k = 6; c.width = c.height = (n + 4) * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#17324d'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 2) * k, (y + 2) * k, k, k); }
+async function openRoom() { if (busy) return; busy = true; netUI('正在开房间…'); try { await net.host({ ...look }); busy = false; netUI(); } catch { busy = false; netUI('现在连不上联机服务器，请检查网络再试。'); } }
 const WHY = { 'peer-unavailable': '没有找到这个房间，请看看房号对不对，朋友是不是还开着页面。', 'no-route': '找到房间了，但两台设备连不上。请两台连同一个 Wi-Fi 或手机热点再试。' };
 async function joinRoom(code) { if (busy) return; if (!/^\d{4}$/.test(code)) return netUI('房号是 4 位数字。'); busy = true; netUI('正在进房间，最多等 20 秒…'); try { await net.join(code, { ...look }); busy = false; netUI(); } catch (e) { busy = false; netUI(WHY[e?.type] || '现在连不上联机服务器，请检查网络再试。'); } }
 
 /* 去哪里 */
 function reset() { trail.clear(); timer = null; offT = 0; cabin = -1; camInit = true; snapPose = true; orbit = orbitP = 0; run = null; }
 function goRun(r, u = 0) { mode = 'ski'; reset(); const z = r.start - 14; place(P, centerX(r, z) + u, z, trackYaw(r, z)); show(); }
-function goTop() { mode = 'ski'; reset(); place(P, LIFT.x - 5 + (net.S.role === 'guest' ? 2 : -2), 34, 0); show(); }
+function goTop() { mode = 'ski'; reset(); place(P, LIFT.x - 5 + (net.S.slot - 2.5) * 1.6, 34, 0); show(); }
 function goBase() { mode = 'ski'; reset(); place(P, 14, 1040, 0); show(); }
-function callLift() { quitRace(); mode = 'wait'; trail.clear(); timer = null; const c = nextCabin(net.clock() + .5); cabin = c.i; place(P, LIFT.x + 3.4 + (net.S.role === 'guest' ? 1.3 : 0), LIFT.z0 - 1, -Math.PI / 2); P.y += .18; snapPose = true; camInit = true; orbit = 0; toast('缆车马上来…'); show(); }
+function callLift() { quitRace(); mode = 'wait'; trail.clear(); timer = null; const c = nextCabin(net.clock() + .5); cabin = c.i; place(P, LIFT.x + 3.4 + net.S.slot % 2 * 1.2, LIFT.z0 - 1 - (net.S.slot >> 1) * 1.1, -Math.PI / 2); P.y += .18; snapPose = true; camInit = true; orbit = 0; toast('缆车马上来…'); show(); }
 function arrive() { goTop(); toast('到山顶了！'); setTimeout(() => { if (mode === 'ski' && view === 'play' && !race && P.z < 60) openRuns(); }, 900); }
 function backToRun() { const r = race ? race.r : runAt(P.x, P.z, 60) || RUNS.reduce((a, b) => Math.abs(lateral(a, P.x, clamp(P.z, a.start, a.finish))) < Math.abs(lateral(b, P.x, clamp(P.z, b.start, b.finish))) ? a : b); const z = clamp(P.z, r.start - 14, r.finish - 12); trail.clear(); camInit = snapPose = true; offT = 0; place(P, centerX(r, z), z, trackYaw(r, z)); }
 
 /* 比赛 */
-function beginRace(r) { const R = runById(r.run); race = { ...r, r: R, my: null, seen: 9, done: false }; mode = 'ski'; reset(); const z = R.start - 9; place(P, centerX(R, z) + (net.S.role === 'guest' ? 1.7 : -1.7), z, trackYaw(R, z)); race.id = r.id; freeze = true; editing = false; show(); sfx.tap(); }
+function beginRace(r) { const R = runById(r.run); race = { ...r, r: R, my: null, seen: 9, names: new Map(r.slots.map(i => [i, nameOf(i)])) }; result = null; mode = 'ski'; reset(); const z = R.start - 9; place(P, centerX(R, z) + (r.slots.length / 2 - .5 - r.slots.indexOf(net.S.slot)) * -(r.slots.length > 3 ? 1.9 : 3), z, trackYaw(R, z)); race.id = r.id; freeze = true; editing = false; show(); sfx.tap(); }
 function quitRace() { if (!race) return; if (race.my === null) net.put({ fin: { id: race.id, ms: -1 } }); race = null; freeze = false; $('count').hidden = true; }
 function raceTick() {
   if (!race) return; const left = race.at - Date.now();
   if (freeze) { const n = Math.ceil(left / 1000); if (left <= 0) { freeze = false; $('count').textContent = '出发！'; $('count').style.fontSize = '110px'; sfx.go(); setTimeout(() => { $('count').hidden = true; $('count').style.fontSize = ''; }, 800); } else if (n <= 3 && n !== race.seen) { race.seen = n; $('count').hidden = false; $('count').textContent = n; sfx.tick(); } else if (n > 3 && race.seen === 9) { race.seen = 8; toast(`比赛：${race.r.name}`, 1300); } }
-  if (race.my === null && !freeze && P.z >= race.r.finish && !P.crash) { race.my = Date.now() - race.at; net.put({ fin: { id: race.id, ms: race.my } }); record(race.r, race.my); sfx.win(); toast(theirs() === null ? `${fmt(race.my)}，等朋友到终点…` : fmt(race.my), 2600); }
-  if (race.my !== null && !race.done && (theirs() !== null || !net.S.other)) finishRace();
+  if (race.my === null && !freeze && P.z >= race.r.finish && !P.crash) { race.my = Date.now() - race.at; net.put({ fin: { id: race.id, ms: race.my } }); record(race.r, race.my); sfx.win(); toast(fmt(race.my), 2600); const R = race; setTimeout(() => { if (race !== R) return; result = R; result.sig = ''; lastRace = R.r.id; race = null; showEnd(); show('end'); }, 1100); }
 }
-const theirs = () => { const f = net.S.other?.fin; return race && f && f.id === race.id ? f.ms : null; };
-function finishRace() { if (!race || race.done) return; race.done = true; const o = theirs(), my = race.my, win = o === null || o < 0 || my <= o, tie = o === my, name = net.S.other ? friendName(net.S.other.look.skin) : '朋友'; const r = race.r; setTimeout(() => { if (!race || race.r !== r) return; $('end').querySelector('h2').textContent = tie ? '同时到达！' : win ? '你赢了！' : `${name}赢了！`; $('end').querySelector('p').textContent = `${r.name}，${o > 0 && !tie ? `只差 ${(Math.abs(o - my) / 1000).toFixed(2)} 秒` : o < 0 ? '朋友没有滑完' : '比赛结束'}`; const row = (n, ms, w) => { const d = document.createElement('div'); d.className = w ? 'w' : ''; d.append(Object.assign(document.createElement('span'), { textContent: n }), Object.assign(document.createElement('span'), { textContent: ms > 0 ? fmt(ms) : '未完成' })); return d; }; const a = row(`${SKINS[look.skin].name}（你）`, my, win), b = row(name, o ?? -1, !win); $('ranks').replaceChildren(...(win ? [a, b] : [b, a])); $('again').disabled = !net.S.other; lastRace = r.id; race = null; show('end'); }, 900); }
-let lastRace = 'snake';
+// 成绩单：自己到终点就先出来，别人到了再补上
+function showEnd() {
+  if (!result) return; const { id, r, my, slots, names } = result, here = i => i === net.S.slot || net.S.others.has(i), rows = slots.map(i => { const ms = i === net.S.slot ? my : net.finOf(i, id); return { i, ms: ms > 0 ? ms : null, wait: ms === null && here(i) }; }).sort((a, b) => (a.ms ?? 1e9 + (a.wait ? 0 : 1)) - (b.ms ?? 1e9 + (b.wait ? 0 : 1))), left = rows.filter(q => q.wait).length, busyRace = net.racing(), sig = JSON.stringify([rows, busyRace, net.count]); if (sig === result.sig) return; result.sig = sig;
+  const place = 1 + rows.filter(q => q.ms !== null && q.ms < my).length, tie = rows.filter(q => q.ms === my).length > 1, duo = slots.length === 2; $('end').querySelector('h2').textContent = left && place === 1 ? '你第一个到终点！' : place === 1 ? tie ? '同时到达！' : '你赢了！' : duo ? `${names.get(rows[0].i)}赢了！` : `你是第 ${place} 名`; $('end').querySelector('p').textContent = r.name + (left ? `，还有 ${left} 个人在滑` : place > 1 && rows[0].ms ? `，离第一名 ${((my - rows[0].ms) / 1000).toFixed(2)} 秒` : '，比赛结束');
+  $('ranks').replaceChildren(...rows.map((q, k) => { const d = document.createElement('div'), a = document.createElement('span'), b = document.createElement('span'); d.className = q.ms !== null && q.ms === rows[0].ms ? 'w' : ''; a.textContent = `${q.ms === null ? '' : 1 + rows.filter(e => e.ms !== null && e.ms < q.ms).length + '. '}${names.get(q.i)}${q.i === net.S.slot ? '（你）' : ''}`; b.textContent = q.ms !== null ? fmt(q.ms) : q.wait ? '还在滑' : '未完成'; d.append(a, b); return d; })); $('again').disabled = busyRace || !net.S.others.size; $('again').textContent = busyRace ? '等大家到终点' : '再比一次';
+}
+function askRace(id) { quitRace(); if (net.racing()) { toast('上一局还没比完，等大家到终点', 2200); return; } net.race(id); show(); }
+let lastRace = 'snake', result = null;
 function record(r, ms) { if (!best[r.id] || ms < best[r.id]) { best[r.id] = Math.round(ms); store.set('best', best); return true; } return false; }
 
 /* 选滑道 */
 function openRuns() {
-  $('runtip').textContent = net.S.other ? '点“去滑”自己过去，点“比赛”两个人一起出发。' : '点一下就到起点，过了起点自动计时。'; $('runclose').textContent = mode === 'menu' ? '返回' : '先不选，自己逛逛';
+  $('runtip').textContent = net.S.others.size ? '点“去滑”自己过去，点“比赛”大家一起出发。' : '点一下就到起点，过了起点自动计时。'; $('runclose').textContent = mode === 'menu' ? '返回' : '先不选，自己逛逛';
   $('runlist').replaceChildren(...RUNS.map(r => {
     const d = document.createElement('div'); d.className = 'run'; const pts = []; for (let z = r.start; z <= r.finish; z += 8) pts.push(`${(23 + clamp((centerX(r, z) - r.lane) * .42, -19, 19)).toFixed(1)},${(5 + (z - r.start) / (r.finish - r.start) * 94).toFixed(1)}`); const c = r.color;
     d.innerHTML = `<svg viewBox="0 0 46 104" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="${pts.join(' ')}" stroke="#fff" stroke-width="${8 + r.half * .25}"/><polyline points="${pts.join(' ')}" stroke="${c}" stroke-width="3.5"/></svg><div><b>${r.name}</b><em style="color:${c}">${r.level}</em><p>${r.note}</p>${best[r.id] ? `<small>最快 ${fmt(best[r.id])}</small>` : ''}</div><div></div>`;
-    const go = document.createElement('button'); go.textContent = '去滑'; go.onclick = () => { sfx.tap(); quitRace(); goRun(r); }; d.lastChild.append(go); if (net.S.other) { const b = document.createElement('button'); b.className = 'r'; b.textContent = '比赛'; b.onclick = () => { quitRace(); net.race(r.id); show(); }; d.lastChild.append(b); } return d;
+    const go = document.createElement('button'); go.textContent = '去滑'; go.onclick = () => { sfx.tap(); quitRace(); goRun(r); }; d.lastChild.append(go); if (net.S.others.size) { const b = document.createElement('button'); b.className = 'r'; b.textContent = '比赛'; b.onclick = () => askRace(r.id); d.lastChild.append(b); } return d;
   })); show('runs');
 }
 
@@ -90,11 +98,11 @@ $('solo').onclick = () => { openRuns(); }; $('duo').onclick = () => { netUI(); s
 $('nopen').onclick = openRoom; $('njoin').onclick = () => joinRoom($('incode').value.trim()); $('incode').onkeydown = e => { if (e.key === 'Enter') joinRoom(e.target.value.trim()); };
 $('nstart').onclick = () => mode === 'menu' ? openRuns() : show(); $('nleave').onclick = () => { if (net.S.role) { net.leave(); netUI(); } else mode === 'menu' ? show('menu') : show('pause'); };
 $('runclose').onclick = () => { if (mode === 'menu') show('menu'); else show(); };
-$('bpause').onclick = () => { $('ptip').textContent = net.S.other ? '朋友那边不会停下来。' : ''; $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; $('plook').hidden = mode !== 'ski' || !!race; $('pfull').hidden = !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen; netUI(); show('pause'); };
+$('bpause').onclick = () => { $('ptip').textContent = net.S.others.size ? '朋友那边不会停下来。' : ''; $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; $('plook').hidden = mode !== 'ski' || !!race; $('pfull').hidden = !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen; netUI(); show('pause'); };
 $('resume').onclick = () => show(); $('pruns').onclick = openRuns; $('pquit').onclick = home; $('pnet').onclick = () => { netUI(); show('net'); };
 $('plook').onclick = () => { editing = true; menuUI(); camInit = true; show('menu'); }; $('psound').onclick = () => { snd.setMuted(!snd.muted); store.set('muted', snd.muted); $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; };
 $('pfull').onclick = () => { const d = document, e = d.documentElement; if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else (e.requestFullscreen || e.webkitRequestFullscreen).call(e)?.catch?.(() => { }); show(); };
-$('bback').onclick = () => { if (mode === 'ski' && !freeze) backToRun(); }; $('again').onclick = () => { net.race(lastRace); show(); }; $('endruns').onclick = openRuns; $('endlift').onclick = callLift;
+$('bback').onclick = () => { if (mode === 'ski' && !freeze) backToRun(); }; $('again').onclick = () => askRace(lastRace); $('endruns').onclick = openRuns; $('endlift').onclick = callLift;
 $('act').onclick = () => { sfx.tap(); if (mode === 'ski') callLift(); else if (mode === 'lift') arrive(); };
 
 /* 操作：左手拖动转向，右手按钮；键盘也能玩 */
@@ -144,39 +152,42 @@ let cabinV = 0;
 
 /* 小地图 */
 const mx = x => 120 + x / 540 * 112, mz = z => 14 + clamp(z, 0, 1110) / 1110 * 352, mapBase = document.createElement('canvas'); mapBase.width = 240; mapBase.height = 380; { const g = mapBase.getContext('2d'); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#ffffff80'; g.setLineDash([5, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(mx(0), mz(LIFT.z1)); g.lineTo(mx(0), mz(LIFT.z0)); g.stroke(); g.setLineDash([]); for (const r of RUNS) { g.beginPath(); for (let z = r.start; z <= r.finish; z += 6) g.lineTo(mx(centerX(r, z)), mz(z)); g.strokeStyle = '#fff'; g.lineWidth = 9; g.stroke(); g.strokeStyle = r.color; g.lineWidth = 5; g.stroke(); } }
-function drawMap() { const g = $('map').getContext('2d'); g.clearRect(0, 0, 240, 380); g.drawImage(mapBase, 0, 0); const dot = (x, z, c) => { g.beginPath(); g.arc(mx(x), mz(z), 10, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); }; if (friend.s) dot(friend.s[0], friend.s[2], '#2b7fe0'); dot(P.x, P.z, '#ff6a2b'); }
+function drawMap() { const g = $('map').getContext('2d'); g.clearRect(0, 0, 240, 380); g.drawImage(mapBase, 0, 0); const dot = (x, z, c, rad) => { g.beginPath(); g.arc(mx(x), mz(z), rad, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); }; for (const o of net.S.others.values()) if (o.v?.s && o.v.s[11]) dot(o.v.s[0], o.v.s[2], TINT[o.slot], 9); dot(P.x, P.z, net.S.role ? TINT[net.S.slot] : '#ff6a2b', 12); }
 
+let crewSig = ''; function crewHud(S) { // 左上角：每个人离你多远，近的排前面
+  const rows = [...S.others.values()].map(o => { const s = o.v?.s, d = s && s[11] ? Math.hypot(s[0] - P.x, s[2] - P.z) : 1e9; return { slot: o.slot, d, t: `${nameOf(o.slot)} ${net.lost(o) ? '网络断了' : !s || !s[11] ? '在主页' : s[11] === 2 ? '在缆车上' : Math.round(d) + ' 米'}` }; }).sort((a, b) => a.d - b.d), sig = rows.map(r => r.t).join() + S.code; if (sig === crewSig) return; crewSig = sig;
+  $('friend').replaceChildren(...(rows.length ? rows : [{ t: `房号 ${S.code}`, slot: -1 }]).map(r => { const d = document.createElement('div'); d.textContent = r.t; if (r.slot >= 0) d.style.background = TINT[r.slot]; return d; }));
+}
 function hud(now) {
   $('speed').textContent = Math.round((mode === 'ski' ? P.speed : 0) * 3.6); $('stars').textContent = starTotal; const r = race?.r || timer?.r || run; $('rname').textContent = mode === 'lift' ? '缆车' : mode === 'wait' ? '等缆车' : r ? r.name : P.z > 985 ? '山脚' : P.z < 70 ? '山顶' : '野雪';
   $('time').textContent = race && !freeze ? fmt(race.my ?? Math.max(0, Date.now() - race.at)) : timer ? fmt(performance.now() - timer.t) : ''; const base = mode === 'ski' && P.z > 975 && !race; $('act').hidden = !(base || mode === 'lift'); if (!$('act').hidden) $('act').textContent = base ? '坐缆车上山' : '直接到山顶';
-  $('keys').hidden = $('stick').hidden = mode !== 'ski'; $('bback').hidden = mode !== 'ski' || P.z > 985; const S = net.S; $('friend').hidden = !S.role; if (S.role) $('friend').textContent = !S.other ? `房号 ${S.code}` : S.lost ? '朋友的网络断了' : friend.s ? friend.s[11] === 2 ? '朋友在缆车上' : `朋友离你 ${Math.round(Math.hypot(friend.s[0] - P.x, friend.s[2] - P.z))} 米` : '朋友来了'; drawMap();
+  $('keys').hidden = $('stick').hidden = mode !== 'ski'; $('bback').hidden = mode !== 'ski' || P.z > 985; const S = net.S; $('friend').hidden = !S.role; if (S.role) crewHud(S); drawMap(); if (view === 'end') showEnd();
 }
 
 /* 主循环 */
 const nrm = new T.Vector3(), state = { }; const normal = (x, y, z) => { if (y - groundY(x, z) > 2.6) return UP; const e = .5, f = (a, b) => groundY(a, b) + rampY(a, b), gx = (f(x + e, z) - f(x - e, z)) / (2 * e), gz = (f(x, z + e) - f(x, z - e)) / (2 * e); return nrm.set(-clamp(gx, -.9, .9), 1, -clamp(gz, -.9, .9)).normalize(); };
 let last = performance.now(), sent = 0, hudT = 0, airN = new T.Vector3(0, 1, 0);
-const seat = role => role === 'guest' ? .55 : role === 'host' ? -.55 : 0;
+const SEATS = [[0, .86, Math.PI], [.76, .86, Math.PI], [-.76, .86, Math.PI], [0, -.86, 0], [.76, -.86, 0], [-.76, -.86, 0]]; // 一节缆车面对面坐六个人
 function frame(ms) {
   requestAnimationFrame(frame); const raw = (ms - last) / 1000; last = ms; const dt = clamp(raw, .001, .1), now = ms / 1000, clock = net.clock(); if (toastT && ms > toastT) { toastT = 0; $('toast').classList.remove('on'); }
   if (raw > .024 && raw < .2 && view === 'play') { if (++slow > 90 && dpr > 1) { dpr = Math.max(1, dpr - .25); slow = 0; resize(); } } else slow = Math.max(0, slow - .5);
-  raceTick(); const paused = view === 'pause' && !net.S.other && !race; let mounted = false;
+  raceTick(); const paused = view === 'pause' && !net.S.others.size && !race; let mounted = false;
   if (mode === 'ski' && !freeze && !paused && !editing) { const inp = view === 'play' ? input(dt) : { steer: 0, go: false, brake: true, jump: false }; if (race?.my != null) { inp.brake = P.z > race.r.finish + 25; inp.go = false; } if (window.__auto && run) Object.assign(inp, pilot(P, run)); if (jumpQ > 0 && view === 'play' && !P.crash) { inp.jump = true; jumpQ = 0; } const z0 = P.z; step(P, inp, dt); events(); timing(dt, z0); collect(now); if (!P.air && !P.crash && P.speed > 5) { const n = Math.min(4, P.slip * .55 + Math.abs(P.lean) * P.speed * .06); if (Math.random() < n) spray.puff(P.x - Math.sin(P.yaw) * .5, P.y, P.z - Math.cos(P.yaw) * .5, P.vx * .35 + Math.cos(P.yaw) * P.lean * 2, 1.1, P.vz * .35 - Math.sin(P.yaw) * P.lean * 2, Math.ceil(n), .7); } trail.tick(P, P.gear === 'board', !P.air && !P.crash); }
   if (mode === 'wait') { const p = cabinPhase(cabin, clock); if (p < .06) { mode = 'lift'; camInit = false; toast('上车！', 900); sfx.tap(); } }
-  if (mode === 'lift') { const c = cabinPos(cabin, clock), b = cabinPos(cabin, clock - dt); if (!c.up || c.s > .985) arrive(); else { cabinV = c.z - b.z; P.x = c.x + seat(net.S.role); P.y = c.y + .42; P.z = c.z; P.yaw = Math.PI; P.speed = 0; mounted = true; } }
+  if (mode === 'lift') { const c = cabinPos(cabin, clock), b = cabinPos(cabin, clock - dt); if (!c.up || c.s > .985) arrive(); else { cabinV = c.z - b.z; const e = SEATS[net.S.slot]; P.x = c.x + e[0]; P.y = c.y + .42; P.z = c.z + e[1]; P.yaw = e[2]; P.speed = 0; mounted = true; } }
   if (mode === 'menu') P.yaw = Math.PI;
   Object.assign(state, { x: P.x, y: P.y, z: P.z, yaw: P.yaw, lean: P.lean, crouch: P.crouch, air: P.air, spin: P.spin, flip: P.flip, crash: P.crash, sit: mounted, speed: mode === 'ski' && !freeze ? P.speed : 0, snap: snapPose }); snapPose = false;
   if (P.air) airN.lerp(UP, dt * 1.5).normalize(); else airN.copy(mounted ? UP : normal(P.x, P.y, P.z)); rider.pose(state, airN, dt);
-  if (net.S.role) { if (ms - sent > 45) { sent = ms; const f = v => Math.round(v * 100) / 100; net.put({ s: [f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake] }); } drawFriend(dt, clock); } else friend.s = null;
+  if (net.S.role) { if (ms - sent > 45) { sent = ms; const f = v => Math.round(v * 100) / 100; net.put({ s: [f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake] }); } for (const o of net.S.others.values()) drawFriend(o, dt, clock); }
   spray.tick(dt); cam(dt, now); snd.ride(mode === 'ski' && !paused ? P.speed : mode === 'lift' ? 5 : 0, mode === 'ski' ? P.slip : 0, P.air || mode !== 'ski'); G.frame(clock, dt, P, gone, now); if (ms - hudT > 70 && mode !== 'menu') { hudT = ms; hud(now); }
 }
-const fn = new T.Vector3(0, 1, 0);
-function drawFriend(dt, clock) {
-  const s = net.sample(); friend.s = s; const R = friend.rider; if (!R) return; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = friend.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); x = c.x + seat(net.S.role === 'host' ? 'guest' : 'host'); y = c.y + .42; z = c.z; yaw = Math.PI; }
-  if (air) fn.lerp(UP, dt * 1.5).normalize(); else fn.copy(sit ? UP : normal(x, y, z)); R.pose({ x, y, z, yaw, lean, crouch, air: !!air, spin, flip, crash, sit, speed, snap: friend.snap }, fn, dt); friend.snap = false; friend.tag.position.set(x, y + 2.1, z); friend.trail.tick({ x, z, yaw }, R.look.gear === 'board', !sit && !air && !crash); if (!air && !sit && speed > 6 && Math.random() < Math.abs(lean) + (s[13] ? .8 : 0)) spray.puff(x, y, z, 0, 1, speed * .3, 2, .7);
+function drawFriend(o, dt, clock) {
+  const v = o.v; if (!v) return; const s = v.s = net.sample(o), R = v.rider, fn = v.n; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = v.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); const e = SEATS[o.slot]; x = c.x + e[0]; y = c.y + .42; z = c.z + e[1]; yaw = e[2]; }
+  if (air) fn.lerp(UP, dt * 1.5).normalize(); else fn.copy(sit ? UP : normal(x, y, z)); R.pose({ x, y, z, yaw, lean, crouch, air: !!air, spin, flip, crash, sit, speed, snap: v.snap }, fn, dt); v.snap = false; v.tag.position.set(x, y + 2.1, z); v.tag.visible = !(sit && mode === 'lift' && cab === cabin) && camera.position.distanceTo(v.tag.position) > 4; trails[o.slot].tick({ x, z, yaw }, R.look.gear === 'board', !sit && !air && !crash); if (!air && !sit && speed > 6 && Math.random() < Math.abs(lean) + (s[13] ? .8 : 0)) spray.puff(x, y, z, 0, 1, speed * .3, 2, .7);
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (view === 'play' && mode === 'ski' && !net.S.role) $('bpause').click(); } last = performance.now(); });
 $('view').addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').hidden = false; $('load').lastElementChild.textContent = '画面断了，正在重新打开…'; setTimeout(() => location.reload(), 800); });
 
 thumbs(); home(); const byLink = () => { const code = location.hash.slice(1); if (!/^\d{4}$/.test(code)) return; history.replaceState(null, '', location.pathname + location.search); if (net.S.role) net.leave(); home(); $('incode').value = code; netUI(); show('net'); joinRoom(code); }; byLink(); addEventListener('hashchange', byLink);
-if (new URLSearchParams(location.search).has('debug')) window.__ski = { P, net, G, RUNS, goRun, goTop, callLift, step: () => ({ mode, view, run: run?.id, timer: timer && performance.now() - timer.t, race, dpr, friend: friend.s }), info: () => renderer.info.render };
+if (new URLSearchParams(location.search).has('debug')) window.__ski = { P, net, G, RUNS, goRun, goTop, callLift, step: () => ({ mode, view, run: run?.id, timer: timer && performance.now() - timer.t, race, dpr, others: [...net.S.others.values()].map(o => [o.slot, o.v?.label, o.v?.s?.slice(0, 3)]) }), info: () => renderer.info.render };
 $('load').hidden = true; requestAnimationFrame(t => { last = t; frame(t); });
