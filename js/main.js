@@ -1,9 +1,9 @@
-import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js';
-import { makePlayer, place, step, pilot, GEAR, wrap } from './physics.js';
-import { build, makeSpray, makeTrail, textTexture } from './scene.js';
-import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js';
-import { makeNet, MAX } from './net.js';
-import * as snd from './audio.js';
+import { RUNS, RAMPS, STARS, LIFT, FINISH_Z, runById, runAt, lateral, centerX, trackYaw, groundY, rampY, grad, cabinPos, cabinPhase, nextCabin, clamp, lerp, smooth } from './world.js?v=3';
+import { makePlayer, place, step, pilot, GEAR, wrap } from './physics.js?v=3';
+import { build, makeSpray, makeTrail, textTexture } from './scene.js?v=3';
+import { SKINS, DECKS, deckCanvas, makeRider } from './rider.js?v=3';
+import { makeNet, MAX } from './net.js?v=3';
+import * as snd from './audio.js?v=3';
 const $ = id => document.getElementById(id), T = THREE, { sfx } = snd, UP = new T.Vector3(0, 1, 0);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('xuefeng.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('xuefeng.' + k, JSON.stringify(v)); } catch { } } };
 const saved = store.get('look', {}), look = { skin: clamp(saved.skin | 0, 0, SKINS.length - 1), gear: saved.gear === 'board' ? 'board' : 'ski', deck: clamp(saved.deck | 0, 0, DECKS.length - 1) }, best = store.get('best', {}); let starTotal = store.get('stars', 0) | 0; snd.setMuted(!!store.get('muted', false));
@@ -41,7 +41,7 @@ function netUI(msg) {
 }
 let drawn = ''; function drawInvite(code) { if (drawn === code) return; drawn = code; $('code').textContent = code; const q = qrcode(0, 'M'); q.addData(location.href.split('#')[0].split('?')[0] + '#' + code); q.make(); const n = q.getModuleCount(), c = $('qr'), k = 6; c.width = c.height = (n + 4) * k; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#17324d'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 2) * k, (y + 2) * k, k, k); }
 async function openRoom() { if (busy) return; busy = true; netUI('正在开房间…'); try { await net.host({ ...look }); busy = false; netUI(); } catch { busy = false; netUI('现在连不上联机服务器，请检查网络再试。'); } }
-const WHY = { 'peer-unavailable': '没有找到这个房间，请看看房号对不对，朋友是不是还开着页面。', 'no-route': '找到房间了，但两台设备连不上。请两台连同一个 Wi-Fi 或手机热点再试。' };
+const WHY = { 'peer-unavailable': '没有找到这个房间，请看看房号对不对，朋友是不是还开着页面。如果都对，两台都刷新一下网页再试。', 'no-route': '找到房间了，但两台设备连不上。请两台连同一个 Wi-Fi 或手机热点再试。' };
 async function joinRoom(code) { if (busy) return; if (!/^\d{4}$/.test(code)) return netUI('房号是 4 位数字。'); busy = true; netUI('正在进房间，最多等 20 秒…'); try { await net.join(code, { ...look }); busy = false; netUI(); } catch (e) { busy = false; netUI(WHY[e?.type] || '现在连不上联机服务器，请检查网络再试。'); } }
 
 /* 去哪里 */
@@ -98,7 +98,7 @@ $('solo').onclick = () => { openRuns(); }; $('duo').onclick = () => { netUI(); s
 $('nopen').onclick = openRoom; $('njoin').onclick = () => joinRoom($('incode').value.trim()); $('incode').onkeydown = e => { if (e.key === 'Enter') joinRoom(e.target.value.trim()); };
 $('nstart').onclick = () => mode === 'menu' ? openRuns() : show(); $('nleave').onclick = () => { if (net.S.role) { net.leave(); netUI(); } else mode === 'menu' ? show('menu') : show('pause'); };
 $('runclose').onclick = () => { if (mode === 'menu') show('menu'); else show(); };
-$('bpause').onclick = () => { $('ptip').textContent = net.S.others.size ? '朋友那边不会停下来。' : ''; $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; $('plook').hidden = mode !== 'ski' || !!race; $('pfull').hidden = !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen; netUI(); show('pause'); };
+$('bpause').onclick = () => { $('ptip').textContent = netLine(); $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; $('plook').hidden = mode !== 'ski' || !!race; $('pfull').hidden = !document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen; netUI(); show('pause'); };
 $('resume').onclick = () => show(); $('pruns').onclick = openRuns; $('pquit').onclick = home; $('pnet').onclick = () => { netUI(); show('net'); };
 $('plook').onclick = () => { editing = true; menuUI(); camInit = true; show('menu'); }; $('psound').onclick = () => { snd.setMuted(!snd.muted); store.set('muted', snd.muted); $('psound').textContent = snd.muted ? '打开声音' : '关掉声音'; };
 $('pfull').onclick = () => { const d = document, e = d.documentElement; if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else (e.requestFullscreen || e.webkitRequestFullscreen).call(e)?.catch?.(() => { }); show(); };
@@ -154,8 +154,10 @@ let cabinV = 0;
 const mx = x => 120 + x / 540 * 112, mz = z => 14 + clamp(z, 0, 1110) / 1110 * 352, mapBase = document.createElement('canvas'); mapBase.width = 240; mapBase.height = 380; { const g = mapBase.getContext('2d'); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#ffffff80'; g.setLineDash([5, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(mx(0), mz(LIFT.z1)); g.lineTo(mx(0), mz(LIFT.z0)); g.stroke(); g.setLineDash([]); for (const r of RUNS) { g.beginPath(); for (let z = r.start; z <= r.finish; z += 6) g.lineTo(mx(centerX(r, z)), mz(z)); g.strokeStyle = '#fff'; g.lineWidth = 9; g.stroke(); g.strokeStyle = r.color; g.lineWidth = 5; g.stroke(); } }
 function drawMap() { const g = $('map').getContext('2d'); g.clearRect(0, 0, 240, 380); g.drawImage(mapBase, 0, 0); const dot = (x, z, c, rad) => { g.beginPath(); g.arc(mx(x), mz(z), rad, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); }; for (const o of net.S.others.values()) if (o.v?.s && o.v.s[11]) dot(o.v.s[0], o.v.s[2], TINT[o.slot], 9); dot(P.x, P.z, net.S.role ? TINT[net.S.slot] : '#ff6a2b', 12); }
 
+// 线路和延迟，慢的时候也显示在左上角
+const ROUTE = { lan: '局域网直连', net: '直连', relay: '外网中转' }, netLine = () => net.S.others.size ? `朋友那边不会停下来。线路：${ROUTE[net.S.route] || '正在检查'}，延迟约 ${Math.round(net.S.rtt / 2)} 毫秒。` : '';
 let crewSig = ''; function crewHud(S) { // 左上角：每个人离你多远，近的排前面
-  const rows = [...S.others.values()].map(o => { const s = o.v?.s, d = s && s[11] ? Math.hypot(s[0] - P.x, s[2] - P.z) : 1e9; return { slot: o.slot, d, t: `${nameOf(o.slot)} ${net.lost(o) ? '网络断了' : !s || !s[11] ? '在主页' : s[11] === 2 ? '在缆车上' : Math.round(d) + ' 米'}` }; }).sort((a, b) => a.d - b.d), sig = rows.map(r => r.t).join() + S.code; if (sig === crewSig) return; crewSig = sig;
+  const rows = [...S.others.values()].map(o => { const s = o.v?.s, d = s && s[11] ? Math.hypot(s[0] - P.x, s[2] - P.z) : 1e9; return { slot: o.slot, d, t: `${nameOf(o.slot)} ${net.lost(o) ? '网络断了' : !s || !s[11] ? '在主页' : s[11] === 2 ? '在缆车上' : Math.round(d) + ' 米'}` }; }).sort((a, b) => a.d - b.d), slow = S.others.size && S.rtt > 240; if (slow) rows.push({ slot: -1, t: `网络慢，延迟 ${Math.round(S.rtt / 40) * 20} 毫秒` }); const sig = rows.map(r => r.t).join() + S.code; if (sig === crewSig) return; crewSig = sig;
   $('friend').replaceChildren(...(rows.length ? rows : [{ t: `房号 ${S.code}`, slot: -1 }]).map(r => { const d = document.createElement('div'); d.textContent = r.t; if (r.slot >= 0) d.style.background = TINT[r.slot]; return d; }));
 }
 function hud(now) {
@@ -178,11 +180,11 @@ function frame(ms) {
   if (mode === 'menu') P.yaw = Math.PI;
   Object.assign(state, { x: P.x, y: P.y, z: P.z, yaw: P.yaw, lean: P.lean, crouch: P.crouch, air: P.air, spin: P.spin, flip: P.flip, crash: P.crash, sit: mounted, speed: mode === 'ski' && !freeze ? P.speed : 0, snap: snapPose }); snapPose = false;
   if (P.air) airN.lerp(UP, dt * 1.5).normalize(); else airN.copy(mounted ? UP : normal(P.x, P.y, P.z)); rider.pose(state, airN, dt);
-  if (net.S.role) { if (ms - sent > 45) { sent = ms; const f = v => Math.round(v * 100) / 100; net.put({ s: [f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake] }); } for (const o of net.S.others.values()) drawFriend(o, dt, clock); }
+  if (net.S.role) { if (ms - sent > 28) { sent = ms; const f = v => Math.round(v * 100) / 100; net.state([f(P.x), f(P.y), f(P.z), f(P.yaw), f(P.lean), f(P.crouch), P.air ? 1 : 0, f(P.spin), f(P.flip), f(P.crash), f(state.speed), mode === 'lift' ? 2 : mode === 'menu' ? 0 : 1, cabin, P.brake, ...(mode === 'ski' && !freeze ? [f(P.vx), f(P.vy), f(P.vz)] : [0, 0, 0])]); } for (const o of net.S.others.values()) drawFriend(o, dt, clock); }
   spray.tick(dt); cam(dt, now); snd.ride(mode === 'ski' && !paused ? P.speed : mode === 'lift' ? 5 : 0, mode === 'ski' ? P.slip : 0, P.air || mode !== 'ski'); G.frame(clock, dt, P, gone, now); if (ms - hudT > 70 && mode !== 'menu') { hudT = ms; hud(now); }
 }
 function drawFriend(o, dt, clock) {
-  const v = o.v; if (!v) return; const s = v.s = net.sample(o), R = v.rider, fn = v.n; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = v.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); const e = SEATS[o.slot]; x = c.x + e[0]; y = c.y + .42; z = c.z + e[1]; yaw = e[2]; }
+  const v = o.v; if (!v) return; const s = v.s = net.sample(o, dt), R = v.rider, fn = v.n; const on = !!s && !(mode === 'menu' && s[11] === 0) && s[11] !== 0; R.root.visible = v.tag.visible = on; if (!on) return; let [x, y, z, yaw, lean, crouch, air, spin, flip, crash, speed, m, cab] = s; const sit = m === 2; if (sit && cab >= 0 && cab < LIFT.n) { const c = cabinPos(cab | 0, clock); const e = SEATS[o.slot]; x = c.x + e[0]; y = c.y + .42; z = c.z + e[1]; yaw = e[2]; }
   if (air) fn.lerp(UP, dt * 1.5).normalize(); else fn.copy(sit ? UP : normal(x, y, z)); R.pose({ x, y, z, yaw, lean, crouch, air: !!air, spin, flip, crash, sit, speed, snap: v.snap }, fn, dt); v.snap = false; v.tag.position.set(x, y + 2.1, z); v.tag.visible = !(sit && mode === 'lift' && cab === cabin) && camera.position.distanceTo(v.tag.position) > 4; trails[o.slot].tick({ x, z, yaw }, R.look.gear === 'board', !sit && !air && !crash); if (!air && !sit && speed > 6 && Math.random() < Math.abs(lean) + (s[13] ? .8 : 0)) spray.puff(x, y, z, 0, 1, speed * .3, 2, .7);
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (view === 'play' && mode === 'ski' && !net.S.role) $('bpause').click(); } last = performance.now(); });
